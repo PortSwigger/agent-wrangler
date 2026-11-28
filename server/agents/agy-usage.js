@@ -72,17 +72,15 @@ export async function analyzeAgy(sessionId, { since = 0, agyDir = AGY_DIR, mirro
   };
 }
 
-// usage-report.js: one row per conversation, its spend split by the UTC day each
-// reply landed on.
-export async function scanDaily({ cardId, entry, task, raw, blankTokens, dayKeyOf, maybeYield, usageSince = () => 0 }) {
-  const id = entry.liveSessionId || cardId;
-  const file = syncMirror(id);
-  if (!file) return 0;
-  const lines = await readLines(file);
-  await maybeYield?.();
-  if (!lines) return 1;
-  const { responses } = collectResponses(lines, { since: usageSince(entry) || 0 });
-  if (!responses.length) return 0;
+// Every conversation a card has owned, current first: `/clear` starts a fresh
+// conversation and the board keeps the earlier ones in priorLiveSessionIds
+// (session-manager noteLiveSessionId), whose spend still belongs to the card.
+function conversationsOf(cardId, entry) {
+  return [...new Set([entry.liveSessionId || cardId, ...(entry.priorLiveSessionIds || [])].filter(Boolean))];
+}
+
+// Replies → usage-report.js's day bags, keyed by the UTC day each landed on.
+function daysOf(responses, dayKeyOf, blankTokens) {
   const byDay = new Map();
   for (const r of responses) {
     const day = dayKeyOf(r.ts);
@@ -106,29 +104,51 @@ export async function scanDaily({ cardId, entry, task, raw, blankTokens, dayKeyO
       costByType: agyCostUsdByType(totals),
     };
   }
-  raw.push({ file, cardId, owner: true, task, days });
-  return 0;
+  return days;
+}
+
+// usage-report.js: one row per conversation, its spend split by the UTC day each
+// reply landed on. Only the current conversation's row is the card's `owner`.
+export async function scanDaily({ cardId, entry, task, raw, blankTokens, dayKeyOf, maybeYield, usageSince = () => 0 }) {
+  const ids = conversationsOf(cardId, entry);
+  let failed = 0;
+  for (const id of ids) {
+    const file = syncMirror(id);
+    if (!file) continue;
+    const lines = await readLines(file);
+    await maybeYield?.();
+    if (!lines) { failed += 1; continue; }
+    const { responses } = collectResponses(lines, { since: usageSince(entry) || 0 });
+    if (!responses.length) continue;
+    raw.push({ file, cardId, owner: id === ids[0], task, days: daysOf(responses, dayKeyOf, blankTokens) });
+  }
+  return failed;
 }
 
 // scripts/cost-report.mjs: this month's replies, one row per conversation.
 export async function scanMonth({ cardId, entry, agent, label, sessions, monthStart, monthEnd, taskNameFor, usageSince = () => 0 }) {
-  const id = entry.liveSessionId || cardId;
-  const file = syncMirror(id);
-  if (!file) return 1;
-  const lines = await readLines(file);
-  if (!lines) return 1;
-  const responses = collectResponses(lines, { since: usageSince(entry) || 0 }).responses
-    .filter((r) => r.ts >= monthStart && r.ts < monthEnd);
-  if (!responses.length) return 0;
-  const totals = totalsOf(responses);
-  const tok = tokensOf(totals);
-  sessions.push({
-    cardId, agent, label, task: taskNameFor(cardId),
-    totals, usd: agyCostUsd(totals), subAgentUsd: 0,
-    tokens: { ...tok, total: tok.input + tok.output + tok.cacheWrite + tok.cacheRead },
-    estimated: true, file, owner: true,
-  });
-  return 0;
+  const ids = conversationsOf(cardId, entry);
+  let found = 0;
+  let unresolved = 0;
+  for (const id of ids) {
+    const file = syncMirror(id);
+    if (!file) continue;
+    found += 1;
+    const lines = await readLines(file);
+    if (!lines) { unresolved += 1; continue; }
+    const responses = collectResponses(lines, { since: usageSince(entry) || 0 }).responses
+      .filter((r) => r.ts >= monthStart && r.ts < monthEnd);
+    if (!responses.length) continue;
+    const totals = totalsOf(responses);
+    const tok = tokensOf(totals);
+    sessions.push({
+      cardId, agent, label, task: taskNameFor(cardId),
+      totals, usd: agyCostUsd(totals), subAgentUsd: 0,
+      tokens: { ...tok, total: tok.input + tok.output + tok.cacheWrite + tok.cacheRead },
+      estimated: true, file, owner: id === ids[0],
+    });
+  }
+  return found ? unresolved : 1;
 }
 
 // get_session_activity: the human's and agy's messages in [startMs, endMs).

@@ -350,6 +350,12 @@ export function ownLaunchRefusal(rt, launchContext) {
   return `Runtime ${rt.id} builds its own launch, so it cannot check ${launchContext.refuseIfSet.join(', ')} in the pane; launch refused.`;
 }
 
+// An agent's title set before the card knew its conversation (`nameAuto: true`)
+// belongs to the first conversation the card learns.
+function pinAutoName(entry) {
+  if (entry.nameAuto === true && entry.liveSessionId) entry.nameAuto = entry.liveSessionId;
+}
+
 // Pure: the fresh mapping entry resume() rebuilds (without archivedAt, so the card
 // returns to the board) while preserving the durable bits of the prior entry. Split
 // out so the carry-forward set is unit-testable — provenance (forkedFrom, spawnedBy,
@@ -378,6 +384,7 @@ export function resumeEntry(prev, { short, tmux, cwd, agent, resumeId, socket, n
     intent: prev?.intent || '(resumed)',
     name: prev?.name,
     nameInherited: prev?.nameInherited,
+    nameAuto: prev?.nameAuto,
     model: prev?.model ?? null,
     effort: prev?.effort ?? null,
     permissionMode: prev?.permissionMode ?? 'auto',
@@ -965,7 +972,13 @@ export class SessionManager {
   // Give a session a custom display name. Adopts an externally-discovered
   // session into the registry (like archive) so the name persists. An empty
   // name clears the custom name, reverting to the derived label.
-  rename(sessionId, name, snapshot = {}) {
+  //
+  // `auto` marks a title the agent suggested for itself (rename_session's
+  // only_if_unnamed) with the conversation it was set for, or true before the
+  // card knows one. A conversation swap clears it (noteLiveSessionId) so the
+  // next conversation can title the card again; any other rename is the
+  // human's, which drops the mark and is never cleared.
+  rename(sessionId, name, snapshot = {}, { auto } = {}) {
     let entry = this.map.get(sessionId);
     if (!entry) {
       entry = {
@@ -984,8 +997,23 @@ export class SessionManager {
     // A rename is a user-chosen name, so it's no longer the inherited parent name —
     // drop the fork marker (a cleared name reverts to a marked, derived label).
     delete entry.nameInherited;
+    if (trimmed && auto) entry.nameAuto = auto;
+    else delete entry.nameAuto;
     this._save();
     return true;
+  }
+
+  // The conversation a card's agent is on now: the agent's own record when its
+  // adapter reads one by card id (agy's hook moves it on `/clear`, before any
+  // graph rebuild has noticed), else the entry's.
+  liveConversation(sessionId) {
+    const entry = this.map.get(sessionId);
+    if (!entry) return null;
+    let live = null;
+    if (!hasLocation(findRuntime(entry.runtime))) {
+      try { live = adapterFor(entry.agent).readLive({ sessionId })?.liveSid || null; } catch { /* unknown agent */ }
+    }
+    return live || entry.liveSessionId || null;
   }
 
   // Put a session to sleep until `until` (absolute epoch ms). Adopts an
@@ -1683,8 +1711,11 @@ export class SessionManager {
     if (!name.trim() && early?.name) {
       entry.name = early.name;
       delete entry.nameInherited;
+    } else {
+      delete entry.nameAuto;
     }
     entry.liveSessionId = liveSessionId || undefined;
+    pinAutoName(entry);
     entry.socket = this.socket;
     entry.paneId = paneId || undefined;
     entry.launchedCodeVersion = this.codeVersion || undefined;
@@ -1758,7 +1789,15 @@ export class SessionManager {
     const prior = new Set(entry.priorLiveSessionIds || []);
     if (entry.liveSessionId) prior.add(entry.liveSessionId);
     prior.delete(liveSessionId); // re-swapping back to a conversation makes it current, not prior
+    // The agent's own title belongs to the conversation it was set for, so a swap
+    // clears it and the new conversation titles the card again. One already set
+    // for the incoming conversation (rename_session ran before this rebuild) stays.
+    if (entry.liveSessionId && entry.nameAuto && entry.nameAuto !== liveSessionId) {
+      delete entry.name;
+      delete entry.nameAuto;
+    }
     entry.liveSessionId = liveSessionId;
+    pinAutoName(entry);
     if (prior.size) entry.priorLiveSessionIds = [...prior];
     this._save();
     return true;
@@ -2498,6 +2537,7 @@ export class SessionManager {
     // `offBoard` is the id of the extension hosting this card in its own view
     // (sessions.spawn({ offBoard: true })); the board's grid leaves it out.
     const entry = { ...existing, short, tmux, cwd, agent, runtime: runtime === 'local' ? undefined : runtime, runtimeExt: rt.extId || undefined, ...(remote ? { location: locationRef } : {}), ...locationBranch, intent, model: model || null, effort: effort || null, permissionMode, ...(normalizedAutoCompactTokens === undefined ? {} : { autoCompactTokens: normalizedAutoCompactTokens }), ...(storedCodexPolicy ? { codexPolicy: storedCodexPolicy } : {}), createdAt: launchedAt, liveSessionId: liveSessionId || undefined, worktree: worktreeEntry, addDirs: grantedDirs.length ? grantedDirs : undefined, socket: this.socket, paneId: paneId || undefined, workflow: workflowOpt ?? existing?.workflow, autoMergeOnPass: autoMergeOnPass ? true : (existing?.autoMergeOnPass || undefined), spawnedBy: spawnedBy || undefined, statusNotify: statusNotify ? { to: statusNotify.to, since: launchedAt } : undefined, parentSession: nestedParent, offBoard: offBoard || existing?.offBoard || undefined, remoteControl: remoteControl || undefined, disallowedTools, mailCapable: !(rt.buildLaunch || rt.deliver), launchedCodeVersion: this.codeVersion || undefined, launchedToolFingerprint: toolFingerprint, toolPolicyFingerprint: toolPolicy?.fingerprint };
+    pinAutoName(entry);
     this.map.set(sessionId, entry);
     delete pending.entry;
     this._save();

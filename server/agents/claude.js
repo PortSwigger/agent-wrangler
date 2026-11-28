@@ -459,7 +459,7 @@ export const claude = {
   // Claude is given its id at launch, so the live id is the board id.
   async discoverLiveId({ sessionId }) { return sessionId; },
 
-  readLive({ pid }) { return liveState(pid); },
+  readLive({ pid } = {}) { return pid ? liveState(pid) : null; },
   analyze(liveSid, opts) { return analyze(liveSid, undefined, opts); },
   graphAnalysis(liveSid, opts, enrich) { return enrich ? enrich(liveSid, opts) : null; },
   listResumable(excludeIds, opts) { return listResumable(excludeIds, opts); },
