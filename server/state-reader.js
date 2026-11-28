@@ -712,7 +712,7 @@ export async function buildGraph(sessionManager, enrich, { runtimeResolver = res
     const live = fromEvents
       ? eventLive(appEntry, statusEvents.get(realSid))
       : (runtime.readLive ? await runtime.readLive({ entry: appEntry, tmuxName: d.tmuxName, socket: d.socket }) : null)
-      || (remote ? null : adapter.readLive({ pid: d.claudePid, cwd: d.cwd }))
+      || (remote ? null : adapter.readLive({ pid: d.claudePid, cwd: d.cwd, sessionId: realSid }))
       || (adapter.presetsSessionId
         ? null
         : { liveSid: appEntry?.liveSessionId || (remote ? null : await adapter.discoverLiveId({ sessionId: realSid, cwd: fcwd, launchedAt: 0, mintedAfter: discoveryFloor(appEntry) })), status: 'unknown', name: null, waitingFor: null });

@@ -254,6 +254,54 @@ test('noteLiveSessionId keeps prior ids deduped and never lists the current one'
   assert.deepEqual(sm.map.get('card').priorLiveSessionIds, ['L1', 'L2']);
 });
 
+// An agent titles its own card once per conversation (rename_session's
+// only_if_unnamed), so a swap clears that title for the next conversation to
+// set. A name the human chose, or one with no mark at all, is never cleared.
+test('noteLiveSessionId clears the agent\'s title from the outgoing conversation, never a manual one', async () => {
+  const auto = swapManager({ name: 'Fix the login page', nameAuto: 'L1' }).sm;
+  assert.equal(await auto.noteLiveSessionId('card', 'L2', foundTranscript), true);
+  assert.equal(auto.map.get('card').name, undefined);
+  assert.equal(auto.map.get('card').nameAuto, undefined);
+  for (const entry of [{ name: 'My own title' }, { name: 'Parent', nameInherited: true }]) {
+    const { sm } = swapManager(entry);
+    await sm.noteLiveSessionId('card', 'L2', foundTranscript);
+    assert.equal(sm.map.get('card').name, entry.name, `${entry.name} survives the swap`);
+  }
+});
+
+test('noteLiveSessionId keeps a title the agent already set for the incoming conversation', async () => {
+  // rename_session ran in the new conversation before this rebuild saw the swap.
+  const { sm } = swapManager({ name: 'Add a signup form', nameAuto: 'L2' });
+  await sm.noteLiveSessionId('card', 'L2', foundTranscript);
+  assert.equal(sm.map.get('card').name, 'Add a signup form');
+  assert.equal(sm.map.get('card').nameAuto, 'L2');
+});
+
+test('a title the agent set before the card knew its conversation belongs to the first one it learns', async () => {
+  const { sm } = swapManager({ liveSessionId: undefined, name: 'Early title', nameAuto: true });
+  await sm.noteLiveSessionId('card', 'L1', foundTranscript);
+  assert.equal(sm.map.get('card').name, 'Early title', 'learning the first conversation is not a swap');
+  assert.equal(sm.map.get('card').nameAuto, 'L1');
+  await sm.noteLiveSessionId('card', 'L2', foundTranscript);
+  assert.equal(sm.map.get('card').name, undefined);
+});
+
+test('rename() marks an agent title and a manual rename drops the mark', () => {
+  const { sm } = swapManager();
+  sm.rename('card', 'Agent title', {}, { auto: 'L1' });
+  assert.equal(sm.map.get('card').nameAuto, 'L1');
+  sm.rename('card', 'My own title');
+  assert.equal(sm.map.get('card').name, 'My own title');
+  assert.equal(sm.map.get('card').nameAuto, undefined);
+  sm.rename('card', '', {}, { auto: 'L1' });
+  assert.equal(sm.map.get('card').nameAuto, undefined, 'no mark without a name');
+});
+
+test('resumeEntry carries the agent-title mark', () => {
+  const e = resumeEntry({ name: 'Agent title', nameAuto: 'L1' }, { short: 's', tmux: 't', cwd: '/x', agent: 'agy', resumeId: 'L1', socket: '', now: 1 });
+  assert.equal(e.nameAuto, 'L1');
+});
+
 // A headless conversation (a `claude -p` run on a card's behalf) is billed to the
 // card by recording it as a prior id: the cost scanners walk priorLiveSessionIds,
 // and cardForLive ignores them, so the card pays for it without ever resuming it.

@@ -286,6 +286,16 @@ export function recordedConversation(cardId, idsDir = IDS_DIR) {
   }
 }
 
+// The conversation a card's agy is on now, from the hook's record: `/clear`
+// starts a fresh conversation, and its SessionStart moves the record. Only once
+// agy has written that conversation's database, so a card is never repointed
+// at a conversation with nothing yet to resume.
+export function recordedLiveId(cardId, { agyDir = AGY_DIR, idsDir = IDS_DIR } = {}) {
+  const id = recordedConversation(cardId, idsDir)?.conversationId;
+  const file = id ? dbPath(id, agyDir) : null;
+  return file && fs.existsSync(file) ? id : null;
+}
+
 // The folder a conversation was started in: the board's own record of its
 // launch, else the folder agy's prompt history names for it, else the
 // conversation's first workspace outside the board's data dir.

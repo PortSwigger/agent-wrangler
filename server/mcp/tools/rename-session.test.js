@@ -1,15 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { renameSessionTool } from './rename-session.js';
+import { SessionManager } from '../../session-manager.js';
+import { buildGraph } from '../../state-reader.js';
+import { sessionStart } from '../../agents/agy-hook.js';
+import { IDS_DIR, dbPath } from '../../agents/agy-db.js';
 
-function deps(entries = {}) {
+function deps(entries = {}, { conversation = null } = {}) {
   const calls = { rename: [], rebuild: 0 };
   return {
     calls,
     d: {
       sessionManager: {
         entryFor: (id) => entries[id] ?? null,
-        rename: (target, name, snapshot) => { calls.rename.push({ target, name, snapshot }); return true; },
+        liveConversation: () => conversation,
+        rename: (target, name, snapshot, opts) => { calls.rename.push({ target, name, snapshot, ...(opts?.auto ? { auto: opts.auto } : {}) }); return true; },
       },
       rebuild: async () => { calls.rebuild += 1; },
     },
@@ -35,7 +42,7 @@ test('rename_session accepts an early guarded self-title before dispatch records
   const { d, calls } = deps();
   const out = await renameSessionTool.handler({ deps: d, caller: 'S1' }, { target: 'S1', name: 'Fix Codex titles', only_if_unnamed: true });
   assert.equal(out.structuredContent.renamed, true);
-  assert.deepEqual(calls.rename, [{ target: 'S1', name: 'Fix Codex titles', snapshot: { cwd: undefined, intent: undefined } }]);
+  assert.deepEqual(calls.rename, [{ target: 'S1', name: 'Fix Codex titles', snapshot: { cwd: undefined, intent: undefined }, auto: true }], 'marked as the agent\'s, conversation not yet known');
 });
 
 test('rename_session renames a known target and rebuilds', async () => {
@@ -91,4 +98,77 @@ test('rename_session rejects an empty guarded suggestion without clearing an inh
   });
   assert.equal(out.isError, true);
   assert.equal(calls.rename.length, 0);
+});
+
+test('rename_session only_if_unnamed marks its title with the conversation it was set in', async () => {
+  const { d, calls } = deps({ S1: { cwd: '/work/project' } }, { conversation: 'L1' });
+  await renameSessionTool.handler({ deps: d, caller: 'S1' }, { target: 'S1', name: 'Agent suggestion', only_if_unnamed: true });
+  assert.equal(calls.rename[0].auto, 'L1');
+  await renameSessionTool.handler({ deps: d }, { target: 'S1', name: 'Human title' });
+  assert.equal(calls.rename[1].auto, undefined, 'a plain rename is the human\'s');
+});
+
+test('rename_session only_if_unnamed replaces its own suggestion from an earlier conversation only', async () => {
+  const earlier = deps({ S1: { name: 'Old task', nameAuto: 'L1' } }, { conversation: 'L2' });
+  const out = await renameSessionTool.handler({ deps: earlier.d, caller: 'S1' }, { target: 'S1', name: 'New task', only_if_unnamed: true });
+  assert.equal(out.structuredContent.renamed, true);
+  assert.equal(earlier.calls.rename[0].auto, 'L2');
+  const same = deps({ S1: { name: 'Old task', nameAuto: 'L1' } }, { conversation: 'L1' });
+  const kept = await renameSessionTool.handler({ deps: same.d, caller: 'S1' }, { target: 'S1', name: 'New task', only_if_unnamed: true });
+  assert.deepEqual(kept.structuredContent, { target: 'S1', name: 'Old task', renamed: false });
+});
+
+// The whole path on an agy card: the agent titles its card, the human types
+// `/clear`, agy's SessionStart hook records the new conversation, and the agent
+// titles the card again. rename_session can run before or after the graph tick
+// that repoints the card; either way the new title lands and stays. A title the
+// human chose survives every /clear.
+test('after /clear the agent\'s new title replaces its old one, while a manual rename survives', async () => {
+  const card = 'card-titles';
+  const sm = new SessionManager();
+  sm._save = () => {};
+  sm.map.clear();
+  sm.map.set(card, { agent: 'agy', tmux: `ag_${card}`, cwd: '/work/repo', intent: 'x', createdAt: 1 });
+  sm.alive = new Set([`ag_${card}`]);
+  const d = { sessionManager: sm, rebuild: async () => {} };
+  const pane = { tmuxName: `ag_${card}`, socket: '', claudePid: null, agent: 'agy', cwd: '/work/repo', command: 'agy', paneTitle: '' };
+  const tick = () => buildGraph(sm, async () => ({}), { runtimeResolver: () => ({}), discover: async () => [pane], capture: async () => '' });
+  // agy starts (or `/clear`s onto) a conversation: the hook records it, agy writes its database.
+  const conversation = (id) => {
+    sessionStart({ conversationId: id }, { AW_SESSION_ID: card, AW_AGY_IDS_DIR: IDS_DIR });
+    fs.mkdirSync(path.dirname(dbPath(id)), { recursive: true });
+    fs.writeFileSync(dbPath(id), '');
+  };
+  const suggest = (name) => renameSessionTool.handler({ deps: d, caller: card }, { target: card, name, only_if_unnamed: true });
+  const title = () => sm.entryFor(card).name;
+  const [A, B, C, D] = ['1', '2', '3', '4'].map((n) => `${n.repeat(8)}-0000-4000-8000-${n.repeat(12)}`);
+
+  conversation(A);
+  await tick();
+  assert.equal(sm.entryFor(card).liveSessionId, A);
+  assert.equal((await suggest('Fix the login page')).structuredContent.renamed, true);
+  assert.equal((await suggest('Something else')).structuredContent.renamed, false, 'one title per conversation');
+
+  // /clear, and the agent titles the new conversation before the next tick.
+  conversation(B);
+  assert.equal((await suggest('Add a signup form')).structuredContent.renamed, true);
+  await tick();
+  assert.equal(sm.entryFor(card).liveSessionId, B);
+  assert.equal(title(), 'Add a signup form', 'the tick keeps the new conversation\'s title');
+
+  // /clear, and the tick lands first.
+  conversation(C);
+  await tick();
+  assert.equal(title(), undefined, 'the old conversation\'s title is cleared on the swap');
+  assert.equal((await suggest('Write the release notes')).structuredContent.renamed, true);
+  assert.equal(title(), 'Write the release notes');
+
+  // The human renames the card; no /clear or agent suggestion replaces that.
+  sm.rename(card, 'My own title');
+  conversation(D);
+  await tick();
+  assert.equal(sm.entryFor(card).liveSessionId, D);
+  assert.equal(title(), 'My own title');
+  assert.equal((await suggest('Agent suggestion')).structuredContent.renamed, false);
+  assert.equal(title(), 'My own title');
 });
