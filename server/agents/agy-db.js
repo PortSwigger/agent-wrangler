@@ -35,7 +35,7 @@ export const AGY_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli');
 export const conversationsDir = (agyDir = AGY_DIR) => path.join(agyDir, 'conversations');
 export const AGY_DATA = path.join(DATA_DIR, 'agy');
 export const MIRROR_DIR = path.join(AGY_DATA, 'transcripts');
-// Where the board's SessionStart hook records each launch (agy-hook.js).
+// Where the board's hooks record each launch and its turns (agy-hook.js).
 export const IDS_DIR = path.join(AGY_DATA, 'ids');
 // The folder each board launch adds as a workspace to load the board's plugin
 // (agy-config.js). It is never the session's own working directory.
@@ -284,6 +284,31 @@ export function recordedConversation(cardId, idsDir = IDS_DIR) {
   } catch {
     return null;
   }
+}
+
+// Whether the card's conversation is mid-turn, as its PreInvocation and Stop
+// hooks last recorded it (agy-hook.js): { state: 'working'|'idle', at, reason? },
+// or null when nothing is recorded for the conversation the card is on now.
+// A 'working' can outlive its turn: an Esc, or a declined permission prompt,
+// ends one without running Stop (agy.js agyClassify allows for that).
+const turnPath = (cardId, idsDir) => path.join(idsDir, 'turns', `${path.basename(String(cardId))}.json`);
+export function recordedTurn(cardId, idsDir = IDS_DIR) {
+  const conversation = recordedConversation(cardId, idsDir);
+  if (!conversation) return null;
+  try {
+    const turn = JSON.parse(fs.readFileSync(turnPath(cardId, idsDir), 'utf8'));
+    if (turn?.conversationId !== conversation.conversationId || !['working', 'idle'].includes(turn.state)) return null;
+    return { state: turn.state, at: Number(turn.at) || 0, ...(typeof turn.reason === 'string' ? { reason: turn.reason } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+// A launch starts with no turn: one left 'working' by a pane that was killed
+// mid-turn would otherwise outlive it, since a resume runs no SessionStart.
+export function clearRecordedTurn(cardId, idsDir = IDS_DIR) {
+  if (!cardId) return;
+  try { fs.rmSync(turnPath(cardId, idsDir), { force: true }); } catch { /* nothing recorded */ }
 }
 
 // The conversation a card's agy is on now, from the hook's record: `/clear`

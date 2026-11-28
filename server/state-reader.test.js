@@ -8,6 +8,7 @@ import { projectSession } from './host-api/project.js';
 import { SessionManager } from './session-manager.js';
 import { workerStatusWord } from '../public/cards.js';
 import { SESSIONS_DIR as HOOK_SESSIONS_DIR } from './claude-paths.js';
+import { IDS_DIR as AGY_IDS_DIR } from './agents/agy-db.js';
 
 // A sessions/ dir like ~/.claude/sessions: <pid>.json written by the status hook.
 function makeSessionsDir() {
@@ -958,6 +959,49 @@ test('buildGraph: raw shell status + an idle pane with the shell footer reads id
 // building container. buildGraph must detect this by tmux LIVENESS
 // (sessionManager.tmuxNameFor) and synthesize a discovered record so it's picked
 // up by the same discovered-loop path as a resume-fork/bring-up node above.
+// agy under a custom status line draws no busy footer, so between spinner
+// frames the pane shows only the prompt box: the turn its hooks recorded
+// (agy-hook.js) decides, and a permission dialog still reads off the pane.
+test('buildGraph: an agy card takes working/idle from its recorded turn and needs-you from the pane', async () => {
+  const conversation = '0c0cd5a7-f7aa-4713-9aca-ff89cba0cfb5';
+  const card = `ag-${process.pid}`;
+  const entry = { sessionId: card, agent: 'agy', cwd: '/nonexistent/repo', liveSessionId: conversation, tmux: 'ag_graph1' };
+  const mgr = {
+    activeEntries: () => [entry],
+    archivedEntries: () => [],
+    entryFor: (id) => (id === card ? entry : undefined),
+    entryByTmux: (t) => (t === 'ag_graph1' ? entry : null),
+    tmuxNameFor: (id) => (id === card ? 'ag_graph1' : null),
+    tmuxOwner: () => null, deadTmuxNameFor: () => null,
+    isArchived: () => false, scanSockets: () => [''], socketOf: () => '',
+  };
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/agy-pane/${name}.txt`, import.meta.url), 'utf8');
+  const discover = async () => [{ tmuxName: 'ag_graph1', claudePid: process.pid, agent: 'agy' }];
+  const statusOf = async (paneName) => {
+    const graph = await buildGraph(mgr, async () => ({}), { runtimeResolver: () => ({}), discover, capture: async () => fixture(paneName) });
+    return graph.sessions.find((s) => s.sessionId === card);
+  };
+  const turn = (state) => {
+    fs.mkdirSync(path.join(AGY_IDS_DIR, 'turns'), { recursive: true });
+    fs.writeFileSync(path.join(AGY_IDS_DIR, 'turns', `${card}.json`), JSON.stringify({ conversationId: conversation, state, at: Date.now() }));
+  };
+  fs.mkdirSync(AGY_IDS_DIR, { recursive: true });
+  fs.writeFileSync(path.join(AGY_IDS_DIR, `${card}.json`), JSON.stringify({ conversationId: conversation, at: Date.now() }));
+  assert.equal((await statusOf('statusline-idle')).status, 'idle', 'nothing recorded yet: the pane alone');
+  assert.equal((await statusOf('statusline-idle')).rawStatus, null, 'a scraped status the board debounces');
+  turn('working');
+  const working = await statusOf('statusline-idle');
+  assert.equal(working.status, 'working');
+  assert.equal(working.rawStatus, 'working', 'a recorded turn is taken as it comes, so working → idle reads as finished at once');
+  const asking = await statusOf('statusline-permission');
+  assert.equal(asking.status, 'needs-you');
+  assert.equal(asking.waitingFor, 'Requesting permission');
+  turn('idle');
+  const idle = await statusOf('statusline-idle');
+  assert.equal(idle.status, 'idle');
+  assert.equal(idle.rawStatus, 'idle');
+});
+
 test('buildGraph: a live-but-UNdiscovered devcontainer tmux is synthesized into a working bring-up node', async () => {
   const entry = { sessionId: 'bu1', agent: 'claude', runtime: 'devcontainer', cwd: '/nonexistent/repo', liveSessionId: 'L1', tmux: 'cc_bu1' };
   const mgr = {

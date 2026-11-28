@@ -1,0 +1,48 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.15
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 3.8 Flash (Low)
+   ▄▀▀    ▀▀▄     ~/work/repo
+  ▄▀▀      ▀▀▄
+
+> /statusline
+  ⎿  Statusline set to: echo "my-status | $(date +%H:%M:%S)"
+
+────────────────────────────────────────────────────────────
+> Use the run_command tool to run exactly: sleep 6 && echo hello-from-shell . Then reply with one short sentence saying what it printed.
+
+○ Running (sleep 6 && echo hello-from-shell) (ctrl+o to expand)
+⣾  Running command...
+└ Tip: Use /context to see what files are in the conversation.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+my-status | 15:33:07
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

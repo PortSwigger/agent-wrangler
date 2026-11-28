@@ -9,7 +9,7 @@ import { worktreeGuardrailPrompt } from '../worktree.js';
 import { MCP_SERVER_NAME, mcpUrl, prAttachUrl, prModelUrl } from '../mcp/client-config.js';
 import { agyCostUsd } from '../pricing.js';
 import { PLUGIN_NAME, allowedAgyTools, ensureAgyRoot } from './agy-config.js';
-import { AGY_DIR, IDS_DIR, MIRROR_DIR, conversationCwd, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, syncMirror } from './agy-db.js';
+import { AGY_DIR, IDS_DIR, MIRROR_DIR, clearRecordedTurn, conversationCwd, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
 import { createAgyChatScanner, extractAgyLine, mightCarryAgyChat, mightCarryAgyText } from './agy-transcript.js';
 import { activityInRangeAgy, agySources, analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { readAgySettingsModel, resolveAgyAutoEffort } from './auto-effort.js';
@@ -21,7 +21,11 @@ import { agyToolPolicyDeny, rulesForAgent } from '../tool-policy.js';
 //   - the board's MCP server and hooks come from a board-owned plugin folder
 //     each launch adds as a workspace (agy-config.js);
 //   - its conversations are SQLite; the board reads a JSONL mirror of each;
-//   - status is read off the pane;
+//   - status: read off the pane, where a custom status line (`/statusline`)
+//     replaces the footer that says a turn runs but not the spinner row above
+//     the prompt box; the plugin's PreInvocation and Stop hooks record each
+//     turn too (agy-db.js recordedTurn), which covers a frame without the
+//     spinner and marks the status as one the board need not debounce;
 //   - the board's MCP tools reach a turn only once agy has started the plugin's
 //     MCP server, which it does lazily, so the board starts it from the pane
 //     before the first turn (`terminal.warmUp`) and types the first prompt
@@ -180,6 +184,7 @@ export async function agyLaunchSecretEnv({ env = process.env, platform = process
 function command(opts, args) {
   const deny = agyToolPolicyDeny(rulesForAgent(opts.launchContext?.toolPolicy, 'agy'));
   const root = ensureAgyRoot();
+  clearRecordedTurn(opts.sessionId);
   const flags = [
     ...agyModeArgs(opts.permissionMode),
     ...agyModelArgs(opts.model, opts.effort),
@@ -199,11 +204,18 @@ const RULE = /^\s*─{10,}\s*$/;
 // Dialogs that wait on the human: folder trust, tool and command permission
 // (a subagent's too), sign-in, quota and a missing API key.
 const NEEDS_YOU_RE = /Do you trust the contents of this project|Requesting permission|Run this command\?|Allow (?:calling )?this tool\?|Allow this|needs approval for \w+|Authentication required|Select login method|not signed in|Individual quota reached|quota exceeded|GEMINI_API_KEY environment variable is not set/i;
-// The footer under the composer reads `? for shortcuts` while agy waits and
-// `esc to …` while a turn runs; the slash-command menu also ends in `esc to
-// cancel`, under its `↑/↓ Navigate` hint, and is not a turn.
+// agy's own footer under the composer reads `? for shortcuts` while agy waits
+// (and nothing while a draft is typed) and `esc to …` while a turn runs; the
+// slash-command menu also ends in `esc to cancel`, under its `↑/↓ Navigate`
+// hint, and is not a turn. A custom status line replaces the footer.
 const BUSY_FOOTER_RE = /esc to (?:cancel|interrupt|stop)/i;
+const IDLE_FOOTER_RE = /\? for shortcuts/;
 const MENU_RE = /↑\/↓ Navigate/;
+// While a turn runs agy also draws a spinner row just above the prompt box, a
+// braille frame and what it is doing (`⣽  Working...`, `⣯  Running command...`),
+// at times with a `└ Tip: …` row under it. No status line replaces that row.
+const SPINNER_RE = /^[\u2800-\u28ff]\s+\S.*\.\.\.$/;
+const TIP_RE = /^└ Tip:/;
 
 function lines(text, n = 40) {
   return plain(text).split('\n').filter((l) => l.trim()).slice(-n);
@@ -226,6 +238,13 @@ function agyPromptBox(all) {
     bottom = top;
   }
   return null;
+}
+
+// The spinner row above the prompt box, past any tip under it.
+function spinnerShown(all, box) {
+  const rows = all.slice(0, box.top).map((l) => l.trim()).filter(Boolean).slice(-2);
+  const row = TIP_RE.test(rows.at(-1) || '') ? rows.at(-2) : rows.at(-1);
+  return SPINNER_RE.test(row || '');
 }
 
 // An empty composer in a non-default mode shows a hint in place of the draft:
@@ -264,13 +283,37 @@ export function agyFooterModel(text) {
   return null;
 }
 
-export function agyClassify(text) {
+// How long after the hooks record a model call starting the board takes the
+// turn as running when the pane shows nothing to say so: long enough to cover
+// a frame without the spinner, short enough that a turn an Esc or a declined
+// permission prompt ended (neither runs Stop) soon reads idle again.
+export const TURN_GRACE_MS = 10_000;
+
+// `turn` is the card's turn as its hooks recorded it (recordedTurn), or null.
+// A dialog waiting on the human wins; then a turn the pane shows running (agy's
+// own busy footer, or the spinner row a status line does not replace); then a
+// model call the hooks recorded within the grace, unless agy's own footer is
+// drawn and says it waits. A Stop reads idle at once.
+// With a turn recorded the answer carries it as `rawStatus`: the board then
+// takes the status as it comes, as it does a Claude session's hook-written one,
+// rather than waiting to see a scraped status twice before a working → idle
+// counts as finished (public/app.js settledStatus).
+export function agyClassify(text, { turn = null, now = Date.now() } = {}) {
+  const result = agyPaneStatus(text, turn, now);
+  return turn ? { ...result, rawStatus: turn.state } : result;
+}
+
+function agyPaneStatus(text, turn, now) {
   const recent = lines(text).join('\n');
   const ask = NEEDS_YOU_RE.exec(recent);
   if (ask) return { status: 'needs-you', waitingFor: ask[0] };
   const footer = agyFooter(text);
   if (BUSY_FOOTER_RE.test(footer) && !MENU_RE.test(lines(text, 8).join('\n'))) return { status: 'working' };
-  if (agyComposer(text) !== null) return { status: 'idle' };
+  const all = plain(text).split('\n');
+  const box = agyPromptBox(all);
+  if (box && spinnerShown(all, box)) return { status: 'working' };
+  if (turn?.state === 'working' && now - turn.at < TURN_GRACE_MS && !IDLE_FOOTER_RE.test(footer)) return { status: 'working' };
+  if (box) return { status: 'idle' };
   return { status: 'unknown' };
 }
 
@@ -392,7 +435,9 @@ export const agy = {
     modelLabel: (text) => agyFooterModel(text),
     contextPercent: () => null,
     imageCount: () => null,
-    classify: (text) => agyClassify(text),
+    classify: (text, options) => agyClassify(text, options),
+    // What the graph passes classify for a card: its hook-recorded turn.
+    classifyOptions: ({ sessionId }) => ({ turn: recordedTurn(sessionId) }),
     editingKeys: { newline: '\x1b\r', wordLeft: '\x1bb', wordRight: '\x1bf', clearLine: '\x15' },
     clearKeys: ['C-u'],
     composerIsReady,
