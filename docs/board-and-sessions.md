@@ -155,9 +155,12 @@ as the last line, when agy's own footer reads `? for shortcuts`, when the databa
 cancelled, failed or finished the turn, or after 15 minutes with neither the hooks nor the database
 changing. When the hooks say a turn is still running but the card reads idle, it must read idle twice in
 a row before it shows done, so one odd frame cannot flash done mid-turn. agy moves a command still running
-after 10 seconds to the background and ends its turn, so the card shows done until agy picks the turn
-back up to report on the command. The board's instructions and skill catalogue reach agy as a system
-message when a conversation starts.
+after 10 seconds to the background and ends its turn, and a turn that hands work to a subagent ends while
+the subagent runs. agy picks the turn back up when the command or the subagent reports, so the card stays
+busy while that task or subagent still shows under the prompt box, and shows done once agy's last turn
+ends. A daemon agy starts, such as a dev server, does not keep the card busy: the card shows done, then
+**JOB** for as long as the daemon runs, and is not suspended for being idle meanwhile. The board's
+instructions and skill catalogue reach agy as a system message when a conversation starts.
 
 ## Organise work with tasks
 

@@ -24,10 +24,12 @@ export function unpushedFor(ids, ctx) {
 // only send Ctrl-C when the async command was started with a tty, which isn't
 // guaranteed, and its own `/stop` is a client-side action with the same
 // zero-transcript-trace problem) — so this is a best-effort ask, not a guaranteed
-// clean stop. Either way the bounded wait below tolerates it not clearing.
+// clean stop. agy's is the same best-effort ask, covering its subagents too.
+// Either way the bounded wait below tolerates it not clearing.
 export const KILL_JOBS_NUDGE = {
   claude: "Heads up — this session's terminal is about to be closed. Please stop any running background shell(s) now via the KillShell tool.",
   codex: "Heads up — this session's terminal is about to be closed. Please stop your background job(s) now if you can.",
+  agy: "Heads up — this session's terminal is about to be closed. Please stop your background tasks and subagents now if you can.",
 };
 const KILL_JOBS_TIMEOUT_MS = 15000;
 const KILL_JOBS_POLL_MS = 1000;

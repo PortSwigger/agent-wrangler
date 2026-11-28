@@ -89,16 +89,18 @@ test('archive: killJobsFirst with no live tmux still archives cleanly for a code
   assert.deepEqual(c.calls.reply, [{ type: 'archived', sessionId: 'S1', unclean: false }]);
 });
 
-test('KILL_JOBS_NUDGE has distinct wording for claude and codex (no dedicated kill tool for codex)', () => {
+test('KILL_JOBS_NUDGE has distinct wording for claude, codex and agy (no dedicated kill tool for codex or agy)', () => {
   assert.match(KILL_JOBS_NUDGE.claude, /KillShell/);
   assert.doesNotMatch(KILL_JOBS_NUDGE.codex, /KillShell/);
   assert.notEqual(KILL_JOBS_NUDGE.claude, KILL_JOBS_NUDGE.codex);
+  assert.doesNotMatch(KILL_JOBS_NUDGE.agy, /KillShell/);
+  assert.match(KILL_JOBS_NUDGE.agy, /subagents/);
 });
 
 // Shared by archive (solo + cascade) and restart, so the wording must stay NEUTRAL —
 // naming one specific teardown ("archived"/"restarted") would be wrong for the others.
 test('KILL_JOBS_NUDGE is teardown-neutral (names neither archive nor restart)', () => {
-  for (const agent of ['claude', 'codex']) {
+  for (const agent of ['claude', 'codex', 'agy']) {
     assert.doesNotMatch(KILL_JOBS_NUDGE[agent], /archiv|restart/i, `${agent} nudge should not name a specific teardown`);
   }
 });

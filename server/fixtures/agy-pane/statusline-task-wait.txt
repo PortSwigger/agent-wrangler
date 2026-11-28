@@ -1,0 +1,48 @@
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.5.19
+  Gemini API key
+  Gemini 4 Neon (Low)
+  /tmp/agy-lab
+
+> /statusline
+  ⎿  Statusline set to: echo "my-status | $(date +%T)"
+
+────────────────────────────────────────────────────────────
+> Launch one subagent whose only job is to run the shell command 'sleep 40' and then reply 'slept'. Do not run anything yourself. End your turn while it runs;
+  once it reports back, reply with exactly: all done
+
+○ Thought for 3.2s (Initiating Sleep Sequence)
+● Spawned 1 subagent (ctrl+o to expand)
+
+  Subagent launched to run sleep 40. Waiting for it to report back.
+
+  all done
+
+────────────────────────────────────────────────────────────
+> Start a dev server as a daemon: call run_command with IsDaemon set to true and CommandLine exactly: python3 -m http.server 64412 --bind 127.0.0.1 . Do not
+  wait for it or check it. Then reply with exactly: started
+
+○ Thought for 4.6s (Initiate Background Process)
+● Running (python3 -m http.server 64412 --bind 127.0.0.1) (ctrl+o to expand)
+
+  started
+
+────────────────────────────────────────────────────────────
+> Use run_command (not as a daemon) to run exactly: sleep 35 && echo slept . Do not poll it or set any timer; end your turn while it runs. When it finishes,
+  reply with exactly: task done
+
+○ Running (sleep 35 && echo slept) (ctrl+o to expand)
+
+  Running sleep 35 && echo slept in the background. Waiting for it to finish.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [20:36:40] sleep 35 && echo slept running
+  ● [20:34:07] python3 -m http.server 64412 --bind 127.0.0.1 running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+my-status | 20:36:55
+
