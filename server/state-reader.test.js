@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { liveState, sessionLabel, withForkMark, buildGraph, apiErrorPromotion, apiErrorReason, applyRuntimeCost, resolveRuntimeForGraph } from './state-reader.js';
 import { projectSession } from './host-api/project.js';
 import { SessionManager } from './session-manager.js';
 import { workerStatusWord } from '../public/cards.js';
 import { SESSIONS_DIR as HOOK_SESSIONS_DIR } from './claude-paths.js';
-import { IDS_DIR as AGY_IDS_DIR } from './agents/agy-db.js';
+import { AGY_DIR, IDS_DIR as AGY_IDS_DIR } from './agents/agy-db.js';
+import { TURN_STALE_MS } from './agents/agy.js';
 
 // A sessions/ dir like ~/.claude/sessions: <pid>.json written by the status hook.
 function makeSessionsDir() {
@@ -996,12 +998,28 @@ test('buildGraph: an agy card takes working/idle from its recorded turn and need
   const asking = await statusOf('statusline-permission');
   assert.equal(asking.status, 'needs-you');
   assert.equal(asking.waitingFor, 'Requesting permission');
-  // Past the grace a running turn no longer outweighs an idle pane, and that
-  // idle is the pane's word alone: the board debounces it.
+  // A minute into a tool phase with no hook since, the turn still runs.
   turn('working', Date.now() - 60_000);
-  const lapsed = await statusOf('statusline-idle');
-  assert.equal(lapsed.status, 'idle');
-  assert.equal(lapsed.rawStatus, null);
+  assert.equal((await statusOf('statusline-idle')).status, 'working');
+  // What ends a running turn without a Stop reads idle as the pane's word
+  // alone, which the board debounces: an Esc's mark on the pane, a last step the
+  // conversation's database wrote since that was cut short, and a turn nothing
+  // has moved for TURN_STALE_MS.
+  const ended = async (paneName) => {
+    const s = await statusOf(paneName);
+    assert.deepEqual([s.status, s.rawStatus], ['idle', null], paneName);
+  };
+  await ended('statusline-esc-command');
+  const dbFile = path.join(AGY_DIR, 'conversations', `${conversation}.db`);
+  fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+  const db = new DatabaseSync(dbFile);
+  db.exec('create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)');
+  db.prepare('insert into steps (idx, step_type, status) values (0, 132, 6)').run();
+  db.close();
+  await ended('statusline-idle');
+  fs.rmSync(dbFile);
+  turn('working', Date.now() - TURN_STALE_MS);
+  await ended('statusline-idle');
   turn('idle');
   const idle = await statusOf('statusline-idle');
   assert.equal(idle.status, 'idle');

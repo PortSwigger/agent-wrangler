@@ -98,7 +98,13 @@ const STEP_USER = 14;
 const STEP_REPLY = 15;
 const STEP_ERROR = 17;
 const STEP_SYSTEM = 101;
+// A step's status (agy 1.5.19's CortexStepStatus). While a turn runs its last
+// step is pending, queued, generating, running or waiting on a permission
+// prompt. An Esc cancels that step and a declined call errors it, and neither
+// runs the Stop hook.
 const STATUS_DONE = 3;
+const STATUS_IN_FLIGHT = new Set([1, 2, 8, 9, 11]);
+const STATUS_CUT_SHORT = new Set([6, 7, 12]);
 
 // One step → its mirror record, or null for a step the board does not show.
 export function stepRecord(idx, payload, models = new Map()) {
@@ -177,6 +183,31 @@ export function readConversation(file, opts = {}) {
 
 export function dbPath(id, agyDir = AGY_DIR) {
   return isConversationId(id) ? path.join(conversationsDir(agyDir), `${id}.db`) : null;
+}
+
+const mtimeOf = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+
+// Whether a conversation's turn is still in flight, from the last row of its
+// steps table: { inFlight, at }, or null when there is no database to read.
+// `inFlight` is true while that step is under way, false once the turn has
+// plainly ended (a step cut short, an error step, or a finished reply that
+// calls no tool), and null when the row cannot say (a prompt, a tool's result
+// or a system message, between steps). `at` is when the database last changed.
+export function conversationInFlight(id, { agyDir = AGY_DIR } = {}) {
+  const file = dbPath(id, agyDir);
+  if (!file || !fs.existsSync(file)) return null;
+  const at = Math.max(mtimeOf(file), mtimeOf(`${file}-wal`));
+  return withDb(file, (db) => {
+    const row = db.prepare('select idx, step_type, status, step_payload from steps order by idx desc limit 1').get();
+    if (!row) return { inFlight: null, at };
+    if (STATUS_IN_FLIGHT.has(row.status)) return { inFlight: true, at };
+    if (STATUS_CUT_SHORT.has(row.status) || row.step_type === STEP_ERROR) return { inFlight: false, at };
+    if (row.step_type === STEP_REPLY && row.status === STATUS_DONE && row.step_payload) {
+      const rec = stepRecord(row.idx, Buffer.from(row.step_payload));
+      if (rec && !rec.toolCalls.length) return { inFlight: false, at };
+    }
+    return { inFlight: null, at };
+  });
 }
 
 // A cheap fingerprint of the database and its write-ahead log, so an unchanged
@@ -286,9 +317,10 @@ export function recordedConversation(cardId, idsDir = IDS_DIR) {
   }
 }
 
-// Whether the card's conversation is mid-turn, as its PreInvocation and Stop
-// hooks last recorded it (agy-hook.js): { state: 'working'|'idle', at, reason? },
-// or null when nothing is recorded for the conversation the card is on now.
+// Whether the card's conversation is mid-turn, as its PreInvocation,
+// PostInvocation and Stop hooks last recorded it (agy-hook.js):
+// { conversationId, state: 'working'|'idle', at, reason? }, or null when nothing
+// is recorded for the conversation the card is on now.
 // A 'working' can outlive its turn: an Esc, or a declined permission prompt,
 // ends one without running Stop (agy.js agyClassify allows for that).
 const turnPath = (cardId, idsDir) => path.join(idsDir, 'turns', `${path.basename(String(cardId))}.json`);
@@ -298,7 +330,7 @@ export function recordedTurn(cardId, idsDir = IDS_DIR) {
   try {
     const turn = JSON.parse(fs.readFileSync(turnPath(cardId, idsDir), 'utf8'));
     if (turn?.conversationId !== conversation.conversationId || !['working', 'idle'].includes(turn.state)) return null;
-    return { state: turn.state, at: Number(turn.at) || 0, ...(typeof turn.reason === 'string' ? { reason: turn.reason } : {}) };
+    return { conversationId: turn.conversationId, state: turn.state, at: Number(turn.at) || 0, ...(typeof turn.reason === 'string' ? { reason: turn.reason } : {}) };
   } catch {
     return null;
   }

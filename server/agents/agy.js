@@ -9,7 +9,7 @@ import { worktreeGuardrailPrompt } from '../worktree.js';
 import { MCP_SERVER_NAME, mcpUrl, prAttachUrl, prModelUrl } from '../mcp/client-config.js';
 import { agyCostUsd } from '../pricing.js';
 import { PLUGIN_NAME, allowedAgyTools, ensureAgyRoot } from './agy-config.js';
-import { AGY_DIR, IDS_DIR, MIRROR_DIR, clearRecordedTurn, conversationCwd, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
+import { AGY_DIR, IDS_DIR, MIRROR_DIR, clearRecordedTurn, conversationCwd, conversationInFlight, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
 import { createAgyChatScanner, extractAgyLine, mightCarryAgyChat, mightCarryAgyText } from './agy-transcript.js';
 import { activityInRangeAgy, agySources, analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { readAgySettingsModel, resolveAgyAutoEffort } from './auto-effort.js';
@@ -23,10 +23,12 @@ import { agyToolPolicyDeny, rulesForAgent } from '../tool-policy.js';
 //   - its conversations are SQLite; the board reads a JSONL mirror of each;
 //   - status: read off the pane, where a custom status line (`/statusline`)
 //     replaces the footer that says a turn runs but not the spinner row above
-//     the prompt box; the plugin's PreInvocation and Stop hooks record each
-//     turn too (agy-db.js recordedTurn), which covers a frame without the
-//     spinner and, where it agrees with the pane, marks the status as one the
-//     board need not debounce;
+//     the prompt box; the plugin's PreInvocation, PostInvocation and Stop hooks
+//     record each turn too (agy-db.js recordedTurn), which covers a frame
+//     without the spinner and, where it agrees with the pane, marks the status
+//     as one the board need not debounce. A turn an Esc or a declined prompt
+//     ends runs no Stop, so the pane's marks for those and the conversation's
+//     last step (agy-db.js conversationInFlight) say when it is over;
 //   - the board's MCP tools reach a turn only once agy has started the plugin's
 //     MCP server, which it does lazily, so the board starts it from the pane
 //     before the first turn (`terminal.warmUp`) and types the first prompt
@@ -222,6 +224,11 @@ const MENU_RE = /↑\/↓ Navigate/;
 const SPINNER_RE = /^[\u2801-\u28ff]\s+\S/;
 const TIP_RE = /^└ Tip:/;
 const SPINNER_ROWS = 6;
+// A turn an Esc ended leaves `⎿  Interrupted · What should Antigravity CLI do
+// instead?` as the last row above the prompt box, and a declined permission
+// prompt `⎿  User declined the tool call` (agy 1.5.19 draws the Interrupted row
+// under it too), until the next prompt is sent. Neither runs the Stop hook.
+const TURN_CUT_RE = /^\s*⎿\s+(?:Interrupted · What should .+ do instead\?|User declined the tool call)\s*$/;
 
 function lines(text, n = 40) {
   return plain(text).split('\n').filter((l) => l.trim()).slice(-n);
@@ -254,6 +261,10 @@ function spinnerShown(all, box) {
   const tip = rows.findLastIndex((l, i) => i >= rows.length - SPINNER_ROWS && TIP_RE.test(l.trim()));
   if (tip >= 0) rows = rows.slice(0, tip);
   return rows.slice(-SPINNER_ROWS).some((l) => SPINNER_RE.test(l));
+}
+
+function turnCutShown(all, box) {
+  return TURN_CUT_RE.test(all.slice(0, box.top).findLast((l) => l.trim()) || '');
 }
 
 // An empty composer in a non-default mode shows a hint in place of the draft:
@@ -292,30 +303,35 @@ export function agyFooterModel(text) {
   return null;
 }
 
-// How long after the hooks record a model call starting the board takes the
-// turn as running when the pane shows nothing to say so: long enough to cover
-// a frame without the spinner, short enough that a turn an Esc or a declined
-// permission prompt ended (neither runs Stop) soon reads idle again.
-export const TURN_GRACE_MS = 10_000;
+// How long a turn the hooks recorded as running still counts as running with
+// nothing else to say whether it is: the hooks run as each model call starts
+// and ends, and the conversation's database changes with every step, so a turn
+// neither has touched for this long ended without agy saying so.
+export const TURN_STALE_MS = 15 * 60_000;
 
-// `turn` is the card's turn as its hooks recorded it (recordedTurn), or null.
+// `turn` is the card's turn as its hooks recorded it (recordedTurn), or null,
+// and `steps` what the conversation's database says of it
+// (conversationInFlight), read only while that turn is recorded as running.
 // A dialog waiting on the human wins; then a turn the pane shows running (agy's
 // own busy footer, or the spinner row a status line does not replace); then a
-// model call the hooks recorded within the grace, unless agy's own footer is
-// drawn and says it waits. A Stop reads idle at once.
+// turn the hooks recorded as running, until something says it is over: agy's
+// own footer saying it waits, the row an Esc or a declined prompt leaves, a last
+// step the database wrote after the hooks that was cut short or finished the
+// turn, or TURN_STALE_MS with neither the hooks nor the database moving. A Stop
+// reads idle at once.
 // When the recorded turn agrees with the answer (a Stop and an idle pane, or a
 // running turn and a working one) the answer carries it as `rawStatus`: the
 // board then takes the status as it comes, as it does a Claude session's
 // hook-written one, rather than waiting to see a scraped status twice before a
-// working → idle counts as finished (public/app.js settledStatus). A running
-// turn whose pane reads idle is the pane's word alone, so it carries none: one
-// frame that hides the spinner mid-turn must not count as a finish.
-export function agyClassify(text, { turn = null, now = Date.now() } = {}) {
-  const result = agyPaneStatus(text, turn, now);
+// working → idle counts as finished (public/settled-status.js). A running turn
+// that reads idle carries none: one frame that hides the spinner mid-turn must
+// not count as a finish.
+export function agyClassify(text, { turn = null, steps = null, now = Date.now() } = {}) {
+  const result = agyPaneStatus(text, turn, steps, now);
   return turn?.state === result.status ? { ...result, rawStatus: turn.state } : result;
 }
 
-function agyPaneStatus(text, turn, now) {
+function agyPaneStatus(text, turn, steps, now) {
   const recent = lines(text).join('\n');
   const ask = NEEDS_YOU_RE.exec(recent);
   if (ask) return { status: 'needs-you', waitingFor: ask[0] };
@@ -324,9 +340,17 @@ function agyPaneStatus(text, turn, now) {
   const all = plain(text).split('\n');
   const box = agyPromptBox(all);
   if (box && spinnerShown(all, box)) return { status: 'working' };
-  if (turn?.state === 'working' && now - turn.at < TURN_GRACE_MS && !IDLE_FOOTER_RE.test(footer)) return { status: 'working' };
+  if (recordedTurnRuns(turn, steps, now) && !IDLE_FOOTER_RE.test(footer) && !(box && turnCutShown(all, box))) return { status: 'working' };
   if (box) return { status: 'idle' };
   return { status: 'unknown' };
+}
+
+// The database's word counts only for a step it wrote after the hooks last
+// ran, so the end of the previous turn never ends one just begun.
+function recordedTurnRuns(turn, steps, now) {
+  if (turn?.state !== 'working') return false;
+  if (steps?.inFlight === false && steps.at >= turn.at) return false;
+  return now - Math.max(turn.at, steps?.at || 0) < TURN_STALE_MS;
 }
 
 // agy (1.5.15) starts a plugin's MCP servers only when something first needs
@@ -448,8 +472,12 @@ export const agy = {
     contextPercent: () => null,
     imageCount: () => null,
     classify: (text, options) => agyClassify(text, options),
-    // What the graph passes classify for a card: its hook-recorded turn.
-    classifyOptions: ({ sessionId }) => ({ turn: recordedTurn(sessionId) }),
+    // What the graph passes classify for a card: its hook-recorded turn and,
+    // while that says the turn runs, its conversation's last step.
+    classifyOptions: ({ sessionId }) => {
+      const turn = recordedTurn(sessionId);
+      return { turn, steps: turn?.state === 'working' ? conversationInFlight(turn.conversationId) : null };
+    },
     editingKeys: { newline: '\x1b\r', wordLeft: '\x1bb', wordRight: '\x1bf', clearLine: '\x15' },
     clearKeys: ['C-u'],
     composerIsReady,

@@ -143,14 +143,21 @@ model**.
 What agy sessions do not have yet: Fork (agy's own `/fork` switches the running session to the copy, so
 the board offers no Fork for agy cards), phone Remote Control, `disallowedTools`, switching model
 mid-conversation, a context-window figure, mail during a running turn, the PR-attach hook, or sub-agent
-detail. Status comes from the terminal screen and from the plugin's hooks, which record when each turn
-starts and stops, so a custom status line (`/statusline`) in place of agy's footer still shows a card
-busy while it works and done when it finishes. On the screen, agy's spinner row above the prompt box
-says a turn runs whatever its text, with or without a timer after it, and with a tip or a queued message
-under it. When the hooks say a turn is still running but the screen reads idle (a frame that missed the
-spinner, or a turn ended by Esc or a declined prompt, neither of which runs the Stop hook), the card
-must read idle twice in a row before it shows done, so one odd frame cannot flash done mid-turn. The
-board's instructions and skill catalogue reach agy as a system message when a conversation starts.
+detail. Status comes from the terminal screen, from the plugin's hooks, which record when each model
+call starts and ends and when the turn stops, and from the last step in agy's conversation database, so a
+custom status line (`/statusline`) in place of agy's footer still shows a card busy while it works and
+done when it finishes. On the screen, agy's spinner row above the prompt box says a turn runs whatever its
+text, with or without a timer after it, and with a tip or a queued message under it. Between spinner
+frames, and through long thinking or tool steps, the hooks keep the card busy until the turn ends. Esc
+and a declined permission prompt end a turn without the Stop hook, so the board also takes it as over
+when agy shows `Interrupted · What should Antigravity CLI do instead?` or `User declined the tool call`
+as the last line, when agy's own footer reads `? for shortcuts`, when the database's last step was
+cancelled, failed or finished the turn, or after 15 minutes with neither the hooks nor the database
+changing. When the hooks say a turn is still running but the card reads idle, it must read idle twice in
+a row before it shows done, so one odd frame cannot flash done mid-turn. agy moves a command still running
+after 10 seconds to the background and ends its turn, so the card shows done until agy picks the turn
+back up to report on the command. The board's instructions and skill catalogue reach agy as a system
+message when a conversation starts.
 
 ## Organise work with tasks
 

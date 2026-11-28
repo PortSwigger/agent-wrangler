@@ -14,10 +14,10 @@ import { BOARD_ROOT } from './agy-db.js';
 //     reads the URL and the session token from the launch's environment;
 //   - a SessionStart hook (agy-hook.js) that records which conversation the
 //     launch is on and hands agy the launch's instructions;
-//   - PreInvocation and Stop hooks (agy-hook.js) that record whether that
-//     conversation is mid-turn, for the card's status. Only these: agy runs
-//     hooks synchronously in its loop, one process each, so the tool hooks
-//     (which fire per tool call) are left off;
+//   - PreInvocation, PostInvocation and Stop hooks (agy-hook.js) that record
+//     whether that conversation is mid-turn, for the card's status. Only
+//     these: agy runs hooks synchronously in its loop, one process each, so the
+//     tool hooks (which fire per tool call) are left off;
 // One folder serves every session, and nothing in ~/.gemini is written. The
 // plugin is inert outside a board launch: nothing else opens the folder.
 
@@ -43,6 +43,7 @@ export function pluginFiles() {
       [PLUGIN_NAME]: {
         SessionStart: [{ type: 'command', command: node(HOOK_PATH, 'SessionStart'), timeout: 10 }],
         PreInvocation: [{ type: 'command', command: node(HOOK_PATH, 'PreInvocation'), timeout: 10 }],
+        PostInvocation: [{ type: 'command', command: node(HOOK_PATH, 'PostInvocation'), timeout: 10 }],
         Stop: [{ type: 'command', command: node(HOOK_PATH, 'Stop'), timeout: 10 }],
       },
     },
