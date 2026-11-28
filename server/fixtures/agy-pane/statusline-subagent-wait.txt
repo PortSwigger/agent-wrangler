@@ -1,0 +1,48 @@
+
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.5.19
+  Gemini API key
+  Gemini 4 Neon (Low)
+  /tmp/agy-lab
+
+> /statusline
+  ⎿  Statusline set to: echo "my-status | $(date +%T)"
+
+────────────────────────────────────────────────────────────
+> Launch one subagent whose only job is to run the shell command 'sleep 40' and then reply 'slept'. Do not run anything yourself. End your turn while it runs;
+  once it reports back, reply with exactly: all done
+
+○ Thought for 3.2s (Initiating Sleep Sequence)
+● Spawned 1 subagent (ctrl+o to expand)
+
+  Subagent launched to run sleep 40. Waiting for it to report back.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● Agent(self: Sleep Runner) · Gemini 4 Neon  Sleep 40 seconds · 31s
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+my-status | 20:32:22
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

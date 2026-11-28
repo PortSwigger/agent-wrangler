@@ -9,7 +9,7 @@ import { worktreeGuardrailPrompt } from '../worktree.js';
 import { MCP_SERVER_NAME, mcpUrl, prAttachUrl, prModelUrl } from '../mcp/client-config.js';
 import { agyCostUsd } from '../pricing.js';
 import { PLUGIN_NAME, allowedAgyTools, ensureAgyRoot } from './agy-config.js';
-import { AGY_DIR, IDS_DIR, MIRROR_DIR, clearRecordedTurn, conversationCwd, conversationInFlight, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
+import { AGY_DIR, IDS_DIR, MIRROR_DIR, clearRecordedTurn, conversationCwd, conversationInFlight, conversationTasks, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
 import { createAgyChatScanner, extractAgyLine, mightCarryAgyChat, mightCarryAgyText } from './agy-transcript.js';
 import { activityInRangeAgy, agySources, analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { readAgySettingsModel, resolveAgyAutoEffort } from './auto-effort.js';
@@ -28,7 +28,10 @@ import { agyToolPolicyDeny, rulesForAgent } from '../tool-policy.js';
 //     without the spinner and, where it agrees with the pane, marks the status
 //     as one the board need not debounce. A turn an Esc or a declined prompt
 //     ends runs no Stop, so the pane's marks for those and the conversation's
-//     last step (agy-db.js conversationInFlight) say when it is over;
+//     last step (agy-db.js conversationInFlight) say when it is over. A Stop
+//     that leaves a background task or subagent agy will wake up for keeps the
+//     card busy while that work shows; a daemon alone (a dev server) does not,
+//     and reads as a background job (`terminal.backgroundShellPattern`);
 //   - the board's MCP tools reach a turn only once agy has started the plugin's
 //     MCP server, which it does lazily, so the board starts it from the pane
 //     before the first turn (`terminal.warmUp`) and types the first prompt
@@ -230,6 +233,16 @@ const SPINNER_ROWS = 6;
 // under it too), until the next prompt is sent. Neither runs the Stop hook.
 const TURN_CUT_RE = /^\s*⎿\s+(?:Interrupted · What should .+ do instead\?|User declined the tool call)\s*$/;
 
+// A background task or subagent agy runs: the count its own footer gives
+// (`· 1 task(s) · /tasks`, `· 2 subagent(s)`) or, since a custom status line
+// replaces that footer, the row agy draws for each, indented, between two rules
+// under the prompt box (`  ● [20:34:07] python3 -m http.server 8000 running`,
+// `  ● Agent(self: Sleep Runner) · Gemini 4 Neon  Working · 1s`). Those rules
+// start in the first column, so a rule inside a reply never frames one, and the
+// prompt box is no such area: its first row is the `>` prompt. The board looks
+// for it in a pane's last 12 rows (tmux-scraper.js hasBackgroundShell).
+export const AGY_BACKGROUND_RE = /·\s*\d+\s+(?:task|subagent)\(s\)|^─{10,}[ \t]*\n(?:[ \t]+\S.*\n)+─{10,}[ \t]*$/m;
+
 function lines(text, n = 40) {
   return plain(text).split('\n').filter((l) => l.trim()).slice(-n);
 }
@@ -265,6 +278,12 @@ function spinnerShown(all, box) {
 
 function turnCutShown(all, box) {
   return TURN_CUT_RE.test(all.slice(0, box.top).findLast((l) => l.trim()) || '');
+}
+
+// How many task and subagent rows agy draws under the prompt box.
+function backgroundRows(all, box) {
+  const last = all.findLastIndex((l) => RULE.test(l));
+  return all.slice(box.bottom + 1, last).filter((l) => l.trim() && !RULE.test(l)).length;
 }
 
 // An empty composer in a non-default mode shows a hint in place of the draft:
@@ -310,28 +329,36 @@ export function agyFooterModel(text) {
 export const TURN_STALE_MS = 15 * 60_000;
 
 // `turn` is the card's turn as its hooks recorded it (recordedTurn), or null,
-// and `steps` what the conversation's database says of it
-// (conversationInFlight), read only while that turn is recorded as running.
+// `steps` what the conversation's database says of it (conversationInFlight),
+// read only while that turn is recorded as running, and `tasks` the background
+// tasks it has running (conversationTasks), read only after a Stop that said
+// the conversation still waits on some (`fullyIdle: false`).
 // A dialog waiting on the human wins; then a turn the pane shows running (agy's
 // own busy footer, or the spinner row a status line does not replace); then a
 // turn the hooks recorded as running, until something says it is over: agy's
 // own footer saying it waits, the row an Esc or a declined prompt leaves, a last
 // step the database wrote after the hooks that was cut short or finished the
 // turn, or TURN_STALE_MS with neither the hooks nor the database moving. A Stop
-// reads idle at once.
+// reads idle, unless it left background work agy will wake up for
+// (waitsOnBackground).
 // When the recorded turn agrees with the answer (a Stop and an idle pane, or a
 // running turn and a working one) the answer carries it as `rawStatus`: the
 // board then takes the status as it comes, as it does a Claude session's
 // hook-written one, rather than waiting to see a scraped status twice before a
 // working → idle counts as finished (public/settled-status.js). A running turn
 // that reads idle carries none: one frame that hides the spinner mid-turn must
-// not count as a finish.
-export function agyClassify(text, { turn = null, steps = null, now = Date.now() } = {}) {
-  const result = agyPaneStatus(text, turn, steps, now);
-  return turn?.state === result.status ? { ...result, rawStatus: turn.state } : result;
+// not count as a finish. Nor does a Stop that still waited on background work,
+// as agy may be about to wake for it (a task's row goes a moment before agy
+// wakes to report on it), unless one of its subagents has stopped since: a
+// subagent reports, waking the parent, before it stops, so that Stop was the
+// parent's last turn racing the subagent's wind-down.
+export function agyClassify(text, { turn = null, steps = null, tasks = null, now = Date.now() } = {}) {
+  const result = agyPaneStatus(text, turn, steps, tasks, now);
+  const settled = turn?.state === result.status && (turn.fullyIdle !== false || turn.subagentStoppedAt > turn.at);
+  return settled ? { ...result, rawStatus: turn.state } : result;
 }
 
-function agyPaneStatus(text, turn, steps, now) {
+function agyPaneStatus(text, turn, steps, tasks, now) {
   const recent = lines(text).join('\n');
   const ask = NEEDS_YOU_RE.exec(recent);
   if (ask) return { status: 'needs-you', waitingFor: ask[0] };
@@ -341,8 +368,23 @@ function agyPaneStatus(text, turn, steps, now) {
   const box = agyPromptBox(all);
   if (box && spinnerShown(all, box)) return { status: 'working' };
   if (recordedTurnRuns(turn, steps, now) && !IDLE_FOOTER_RE.test(footer) && !(box && turnCutShown(all, box))) return { status: 'working' };
+  if (box && waitsOnBackground(turn, tasks, backgroundRows(all, box))) return { status: 'working' };
   if (box) return { status: 'idle' };
   return { status: 'unknown' };
+}
+
+// A turn agy ended with work still out that it will wake up for when that ends
+// (Stop's `fullyIdle: false`): a command it moved to the background, a timer,
+// or a subagent, which wakes it as it reports. Busy while the database has such
+// a task running, or the pane shows more task and subagent rows than the
+// database has daemons running: a subagent's row has no task in its parent's
+// database, and a daemon's row is never a wait. agy's own footer reads
+// `? for shortcuts` all the while. A parent's Stop can say false for a subagent
+// that is only winding down after reporting, so once no such row is left the
+// card reads idle, even beside a daemon's row.
+function waitsOnBackground(turn, tasks, rows) {
+  if (turn?.state !== 'idle' || turn.fullyIdle !== false) return false;
+  return (tasks?.tasks || 0) > 0 || rows > (tasks?.daemons || 0);
 }
 
 // The database's word counts only for a step it wrote after the hooks last
@@ -472,12 +514,20 @@ export const agy = {
     contextPercent: () => null,
     imageCount: () => null,
     classify: (text, options) => agyClassify(text, options),
-    // What the graph passes classify for a card: its hook-recorded turn and,
-    // while that says the turn runs, its conversation's last step.
+    // What the graph passes classify for a card: its hook-recorded turn; while
+    // that says the turn runs, its conversation's last step; and after a Stop
+    // that left background work, the conversation's running tasks.
     classifyOptions: ({ sessionId }) => {
       const turn = recordedTurn(sessionId);
-      return { turn, steps: turn?.state === 'working' ? conversationInFlight(turn.conversationId) : null };
+      return {
+        turn,
+        steps: turn?.state === 'working' ? conversationInFlight(turn.conversationId) : null,
+        tasks: turn?.state === 'idle' && turn.fullyIdle === false ? conversationTasks(turn.conversationId) : null,
+      };
     },
+    // An idle card with a task, daemon or subagent still running shows as a
+    // background job and is never suspended for being idle.
+    backgroundShellPattern: AGY_BACKGROUND_RE,
     editingKeys: { newline: '\x1b\r', wordLeft: '\x1bb', wordRight: '\x1bf', clearLine: '\x15' },
     clearKeys: ['C-u'],
     composerIsReady,

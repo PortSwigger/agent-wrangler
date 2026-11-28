@@ -21,6 +21,10 @@ import { decode, msgAt, msgsAt, numAt, strAt, strsAt, timeAt } from './agy-proto
 //   field 20     a model reply: 1 text, 3 thinking, 7 tool calls
 //   field 24     an error: 3.1 summary, 3.2 detail
 //   field 140    a tool's result: 2.1 its output
+// A step that started a background task (a command agy moved to the background,
+// a daemon, a timer) also has a `task_details` column (agy 1.5.19): 1 the task's
+// id, 4 its command, 6 set to 1 for a daemon, 7 its title. The step's status
+// stays running until the task ends.
 // `gen_metadata` maps a model number (1.3) to its id (1.19), and
 // `trajectory_metadata_blob` names the conversation (6), its workspaces
 // (1[].1, file URLs) and when it began (2).
@@ -210,6 +214,22 @@ export function conversationInFlight(id, { agyDir = AGY_DIR } = {}) {
   });
 }
 
+// The background tasks a conversation has running, from its steps whose task is
+// still in flight: { tasks, daemons }, the ones agy wakes the conversation for
+// when they end (a command it moved to the background, a timer) and the daemons
+// it does not (a dev server), or null when there is no database to read.
+// A subagent's own tasks are in its own database.
+export function conversationTasks(id, { agyDir = AGY_DIR } = {}) {
+  const file = dbPath(id, agyDir);
+  if (!file || !fs.existsSync(file)) return null;
+  return withDb(file, (db) => {
+    const counts = { tasks: 0, daemons: 0 };
+    const rows = db.prepare(`select task_details from steps where status in (${[...STATUS_IN_FLIGHT].join(',')}) and length(task_details) > 0`).all();
+    for (const row of rows) counts[numAt(decode(Buffer.from(row.task_details)), 6) === 1 ? 'daemons' : 'tasks'] += 1;
+    return counts;
+  });
+}
+
 // A cheap fingerprint of the database and its write-ahead log, so an unchanged
 // conversation is not re-read on every poll.
 function fingerprint(file) {
@@ -319,18 +339,30 @@ export function recordedConversation(cardId, idsDir = IDS_DIR) {
 
 // Whether the card's conversation is mid-turn, as its PreInvocation,
 // PostInvocation and Stop hooks last recorded it (agy-hook.js):
-// { conversationId, state: 'working'|'idle', at, reason? }, or null when nothing
-// is recorded for the conversation the card is on now.
+// { conversationId, state: 'working'|'idle', at, reason?, fullyIdle?,
+// subagentStoppedAt? }, or null when nothing is recorded for the conversation
+// the card is on now. `subagentStoppedAt` is when one of its subagents last
+// stopped with nothing left of its own, given only when that came after this
+// Stop.
 // A 'working' can outlive its turn: an Esc, or a declined permission prompt,
 // ends one without running Stop (agy.js agyClassify allows for that).
 const turnPath = (cardId, idsDir) => path.join(idsDir, 'turns', `${path.basename(String(cardId))}.json`);
+const subagentStopPath = (cardId, idsDir) => path.join(idsDir, 'turns', 'subagents', `${path.basename(String(cardId))}.json`);
 export function recordedTurn(cardId, idsDir = IDS_DIR) {
   const conversation = recordedConversation(cardId, idsDir);
   if (!conversation) return null;
   try {
     const turn = JSON.parse(fs.readFileSync(turnPath(cardId, idsDir), 'utf8'));
     if (turn?.conversationId !== conversation.conversationId || !['working', 'idle'].includes(turn.state)) return null;
-    return { conversationId: turn.conversationId, state: turn.state, at: Number(turn.at) || 0, ...(typeof turn.reason === 'string' ? { reason: turn.reason } : {}) };
+    const at = Number(turn.at) || 0;
+    let subagentStoppedAt = null;
+    if (turn.state === 'idle') try { subagentStoppedAt = Number(JSON.parse(fs.readFileSync(subagentStopPath(cardId, idsDir), 'utf8'))?.at) || null; } catch { /* none */ }
+    return {
+      conversationId: turn.conversationId, state: turn.state, at,
+      ...(typeof turn.reason === 'string' ? { reason: turn.reason } : {}),
+      ...(typeof turn.fullyIdle === 'boolean' ? { fullyIdle: turn.fullyIdle } : {}),
+      ...(subagentStoppedAt > at ? { subagentStoppedAt } : {}),
+    };
   } catch {
     return null;
   }
@@ -340,7 +372,9 @@ export function recordedTurn(cardId, idsDir = IDS_DIR) {
 // mid-turn would otherwise outlive it, since a resume runs no SessionStart.
 export function clearRecordedTurn(cardId, idsDir = IDS_DIR) {
   if (!cardId) return;
-  try { fs.rmSync(turnPath(cardId, idsDir), { force: true }); } catch { /* nothing recorded */ }
+  for (const file of [turnPath(cardId, idsDir), subagentStopPath(cardId, idsDir)]) {
+    try { fs.rmSync(file, { force: true }); } catch { /* nothing recorded */ }
+  }
 }
 
 // The conversation a card's agy is on now, from the hook's record: `/clear`

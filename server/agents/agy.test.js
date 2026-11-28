@@ -5,19 +5,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { AGY_TOOL_PREFIX, TURN_STALE_MS, agy, agyClassify, agyComposer, agyFooterModel, agyInstructions, agyLaunchSecretEnv, agyModeArgs, agyModelArgs, agySessionSettings } from './agy.js';
+import { AGY_BACKGROUND_RE, AGY_TOOL_PREFIX, TURN_STALE_MS, agy, agyClassify, agyComposer, agyFooterModel, agyInstructions, agyLaunchSecretEnv, agyModeArgs, agyModelArgs, agySessionSettings } from './agy.js';
 import { collectLaunchContext } from '../launch-context.js';
 import { runtimeFor } from '../runtimes/index.js';
 import { adapterFor, effortError, launchTargetError, modelPillFor, providerMetadata, supportsRemoteControl } from './index.js';
 import { decode, encode, msgAt, strAt, timestamp } from './agy-proto.js';
-import { AGY_DIR, BOARD_ROOT, IDS_DIR, clearRecordedTurn, conversationCwd, conversationInFlight, discoverAgyLiveId, readConversation, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
+import { AGY_DIR, BOARD_ROOT, IDS_DIR, clearRecordedTurn, conversationCwd, conversationInFlight, conversationTasks, discoverAgyLiveId, readConversation, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
 import { DATA_DIR } from '../data-dir.js';
 import { createAgyChatScanner, extractAgyLine } from './agy-transcript.js';
 import { analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { ensureAgyRoot, pluginFiles } from './agy-config.js';
-import { sessionStart, turnEvent, turnFile } from './agy-hook.js';
+import { sessionStart, subagentStopFile, turnEvent, turnFile } from './agy-hook.js';
 import { alwaysLoaded, messagesOf } from './agy-mcp-bridge.js';
-import { SessionManager } from '../session-manager.js';
+import { SessionManager, suspendableSessions } from '../session-manager.js';
+import { hasBackgroundShell } from '../tmux-scraper.js';
 import { buildGraph } from '../state-reader.js';
 import { resolveHeadlessTarget } from '../headless.js';
 import { agyCostUsd } from '../pricing.js';
@@ -40,11 +41,11 @@ function step(type, { at, status = 3, user, reply, call, output, error, usage, m
   return encode(body);
 }
 
-function makeDb(dir, id, steps, { workspaces = ['/work/repo'], createdAt = T0 } = {}) {
+function makeDb(dir, id, steps, { workspaces = ['/work/repo'], createdAt = T0, tasks = {} } = {}) {
   const file = path.join(dir, 'conversations', `${id}.db`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('create table if not exists steps (idx integer primary key, step_type integer, status integer, step_payload blob)');
+  db.exec('create table if not exists steps (idx integer primary key, step_type integer, status integer, step_payload blob, task_details blob)');
   db.exec('create table if not exists gen_metadata (idx integer primary key, data blob, size integer)');
   db.exec("create table if not exists trajectory_metadata_blob (id text primary key default 'main', data blob)");
   db.prepare('insert or replace into gen_metadata (idx, data, size) values (0, ?, 0)').run(encode({ 1: { 3: 7, 19: 'gemini-4-neon' } }));
@@ -52,8 +53,8 @@ function makeDb(dir, id, steps, { workspaces = ['/work/repo'], createdAt = T0 } 
     1: workspaces.map((w) => ({ 1: pathToFileURL(w).href })), 2: timestamp(createdAt), 6: id,
   }));
   db.exec('delete from steps');
-  const ins = db.prepare('insert into steps (idx, step_type, status, step_payload) values (?, ?, ?, ?)');
-  steps.forEach((s, i) => ins.run(i, decode(s)[1][0], decode(s)[4][0], s));
+  const ins = db.prepare('insert into steps (idx, step_type, status, step_payload, task_details) values (?, ?, ?, ?, ?)');
+  steps.forEach((s, i) => ins.run(i, decode(s)[1][0], decode(s)[4][0], s, tasks[i] ? encode(tasks[i]) : null));
   db.close();
   return file;
 }
@@ -175,6 +176,34 @@ test('PreInvocation, PostInvocation and Stop record the card\'s turn, and a suba
   assert.equal(turnOf(dir, 'card-9').at, 16, 'outside a board launch nothing is written');
 });
 
+// agy 1.5.19's Stop says `fullyIdle: false` while the conversation still has a
+// background task or subagent it will wake up for, and true once nothing but
+// daemons is left.
+test('Stop records whether the conversation still waits on background work', () => {
+  const dir = tmp();
+  const env = { AW_SESSION_ID: 'card-9', AW_AGY_IDS_DIR: dir };
+  sessionStart({ conversationId: ID, lastUserInput: 'fix it' }, env, 1);
+  turnEvent('Stop', { conversationId: ID, terminationReason: 'NO_TOOL_CALL', fullyIdle: false }, env, 2);
+  assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'idle', at: 2, reason: 'NO_TOOL_CALL', fullyIdle: false });
+  assert.equal(recordedTurn('card-9', dir).fullyIdle, false);
+  // Its subagent's Stop speaks for the subagent's own work only (agy 1.5.19: a
+  // subagent said true while its parent's backgrounded command still ran), so it
+  // is not the card's turn; one with nothing left of its own is kept apart.
+  turnEvent('Stop', { conversationId: SUB, terminationReason: 'NO_TOOL_CALL', fullyIdle: false }, env, 2.5);
+  assert.equal(fs.existsSync(subagentStopFile(dir, 'card-9')), false, 'a subagent still waiting on its own task');
+  turnEvent('Stop', { conversationId: SUB, terminationReason: 'NO_TOOL_CALL', fullyIdle: true }, env, 3);
+  assert.equal(turnOf(dir, 'card-9').fullyIdle, false);
+  assert.equal(recordedTurn('card-9', dir).subagentStoppedAt, 3, 'a subagent stopped since the card\'s Stop');
+  turnEvent('PreInvocation', { conversationId: ID }, env, 4);
+  assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'working', at: 4 }, 'woken by the work it waited on');
+  assert.equal('subagentStoppedAt' in recordedTurn('card-9', dir), false, 'a running turn has none');
+  turnEvent('Stop', { conversationId: ID, terminationReason: 'NO_TOOL_CALL', fullyIdle: true }, env, 5);
+  assert.equal(recordedTurn('card-9', dir).fullyIdle, true);
+  assert.equal('subagentStoppedAt' in recordedTurn('card-9', dir), false, 'one that stopped before this Stop is not given');
+  turnEvent('Stop', { conversationId: ID, fullyIdle: 'no' }, env, 6);
+  assert.equal('fullyIdle' in recordedTurn('card-9', dir), false, 'only a boolean is recorded');
+});
+
 test('a new conversation begun while idle, or with a prompt, becomes the card\'s', () => {
   const dir = tmp();
   const env = { AW_SESSION_ID: 'card-9', AW_AGY_IDS_DIR: dir };
@@ -211,8 +240,11 @@ test('a launch or resume clears the card\'s recorded turn', () => {
   sessionStart({ conversationId: ID, lastUserInput: 'fix it' }, env, 1);
   turnEvent('PreInvocation', { conversationId: ID }, env, 2);
   assert.equal(recordedTurn(card)?.state, 'working');
+  turnEvent('Stop', { conversationId: SUB, fullyIdle: true }, env, 3);
+  assert.ok(fs.existsSync(subagentStopFile(env.AW_AGY_IDS_DIR, card)));
   agy.buildResume({ sessionId: card, cwd: '/work/repo', resumeId: ID });
   assert.equal(recordedTurn(card), null, 'a pane killed mid-turn leaves no turn running');
+  assert.equal(fs.existsSync(subagentStopFile(env.AW_AGY_IDS_DIR, card)), false, 'nor a subagent\'s stop');
 });
 
 test('the instructions name the board tools by agy\'s function names', () => {
@@ -318,6 +350,24 @@ test('the last step says whether a conversation\'s turn is still in flight', () 
   assert.equal(conversationInFlight(ID, { agyDir }).at, fs.statSync(file).mtimeMs, 'when the database last changed');
   assert.equal(conversationInFlight(SUB, { agyDir }), null, 'no database');
   assert.equal(conversationInFlight('not-an-id', { agyDir }), null);
+});
+
+// agy 1.5.19 keeps each background task on the step that started it
+// (`task_details`, field 6 set for a daemon), running until the task ends.
+test('a conversation\'s running background tasks are counted apart from its daemons', () => {
+  const agyDir = tmp();
+  const run = (cmd, status, daemon) => ({ status, step: step(132, { at: T0, status, call: { id: cmd, name: 'run_command', args: { CommandLine: cmd } } }), task: { 1: `${ID}/task-${cmd}`, 4: cmd, ...(daemon ? { 6: 1 } : {}), 7: cmd } });
+  const ran = [run('python3 -m http.server 8000', 2, true), run('sleep 35', 2, false), run('sleep 1', 3, false), run('npm run dev', 6, true)];
+  makeDb(agyDir, ID, [CONVERSATION[0], ...ran.map((r) => r.step)], { tasks: Object.fromEntries(ran.map((r, i) => [i + 1, r.task])) });
+  assert.deepEqual(conversationTasks(ID, { agyDir }), { tasks: 1, daemons: 1 }, 'finished and cancelled tasks are not counted');
+  makeDb(agyDir, ID, CONVERSATION);
+  assert.deepEqual(conversationTasks(ID, { agyDir }), { tasks: 0, daemons: 0 });
+  assert.equal(conversationTasks(SUB, { agyDir }), null, 'no database');
+  const old = path.join(agyDir, 'conversations', `${SUB}.db`);
+  const db = new DatabaseSync(old);
+  db.exec('create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)');
+  db.close();
+  assert.equal(conversationTasks(SUB, { agyDir }), null, 'a database with no task_details column');
 });
 
 test('chat view, search and usage read the mirror', async () => {
@@ -630,11 +680,103 @@ test('classifyOptions reads the card\'s turn, and its conversation\'s last step 
   const env = { AW_SESSION_ID: card, AW_AGY_IDS_DIR: IDS_DIR };
   sessionStart({ conversationId: conversation, lastUserInput: 'go' }, env, 1);
   turnEvent('PreInvocation', { conversationId: conversation }, env, 2);
-  assert.deepEqual(agy.terminal.classifyOptions({ sessionId: card }), { turn: { conversationId: conversation, state: 'working', at: 2 }, steps: null }, 'no database yet');
+  assert.deepEqual(agy.terminal.classifyOptions({ sessionId: card }), { turn: { conversationId: conversation, state: 'working', at: 2 }, steps: null, tasks: null }, 'no database yet');
   makeDb(AGY_DIR, conversation, [CONVERSATION[0], step(132, { at: T0, status: 6, call: { id: 'c1', name: 'run_command', args: {} } })]);
   assert.equal(agy.terminal.classifyOptions({ sessionId: card }).steps.inFlight, false);
   turnEvent('Stop', { conversationId: conversation }, env, 3);
   assert.equal(agy.terminal.classifyOptions({ sessionId: card }).steps, null, 'a Stop needs no database read');
+  assert.equal(agy.terminal.classifyOptions({ sessionId: card }).tasks, null);
+  turnEvent('Stop', { conversationId: conversation, fullyIdle: false }, env, 4);
+  assert.deepEqual(agy.terminal.classifyOptions({ sessionId: card }), {
+    turn: { conversationId: conversation, state: 'idle', at: 4, fullyIdle: false }, steps: null, tasks: { tasks: 0, daemons: 0 },
+  }, 'a Stop that left background work reads the running tasks');
+});
+
+// Panes captured from agy 1.5.19 under the custom status line, sampled every
+// 0.25 s with the plugin's hook payloads (paths shortened):
+//   - statusline-subagent-wait: the parent's turn ended (Stop, fullyIdle false)
+//     and its subagent's row runs under the prompt box until it reports back;
+//   - statusline-subagent-final: the parent's last reply is out and its Stop said
+//     fullyIdle false, as the subagent was still winding down (its own Stop came
+//     0.6 s later, and its row went 1.6 s after the parent's Stop);
+//   - statusline-task-wait: a `sleep 35` agy moved to the background (Stop,
+//     fullyIdle false) beside a daemon, a dev server;
+//   - statusline-daemon: the daemon alone, after a Stop that said fullyIdle true;
+//   - statusline-slash-menu / statusline-tasks-panel: agy's `/` menu and its
+//     `/tasks` panel, drawn where the task rows were.
+const STOP = (fullyIdle) => ({ conversationId: ID, state: 'idle', at: 1000, reason: 'NO_TOOL_CALL', ...(fullyIdle == null ? {} : { fullyIdle }) });
+
+test('a Stop that leaves a subagent or a background task to wake for keeps the card busy while it shows', () => {
+  const waiting = { turn: STOP(false), now: 2000 };
+  assert.deepEqual(agyClassify(pane('statusline-subagent-wait'), { ...waiting, tasks: { tasks: 0, daemons: 0 } }), { status: 'working' }, 'a subagent\'s row: busy, debounced like a scrape');
+  assert.deepEqual(agyClassify(pane('statusline-task-wait'), { ...waiting, tasks: { tasks: 1, daemons: 1 } }), { status: 'working' }, 'a backgrounded command beside a daemon');
+  assert.deepEqual(agyClassify(pane('statusline-subagent-wait'), waiting), { status: 'working' }, 'no database to read: any row holds it');
+  // agy's own footer says it waits all the while, with the count beside it.
+  for (const name of ['task-idle', 'subagent-idle']) assert.deepEqual(agyClassify(pane(name), waiting), { status: 'working' }, name);
+  // The `/tasks` panel hides the rows, but the database still has the task.
+  assert.deepEqual(agyClassify(pane('statusline-tasks-panel'), { ...waiting, tasks: { tasks: 1, daemons: 1 } }), { status: 'working' });
+  assert.deepEqual(agyClassify(pane('statusline-tasks-panel'), { ...waiting, tasks: { tasks: 0, daemons: 1 } }), { status: 'idle' });
+  // A dialog still asks, and a new turn still reads off the spinner and the hooks.
+  assert.deepEqual(agyClassify(pane('subagent-blocked'), waiting), { status: 'needs-you', waitingFor: 'needs approval for Bash' });
+  assert.deepEqual(agyClassify(pane('statusline-timer'), waiting), { status: 'working' });
+});
+
+test('once only daemons are left the Stop reads idle, and only a fullyIdle one at once', () => {
+  const after = (fullyIdle, tasks) => ({ turn: STOP(fullyIdle), tasks, now: 2000 });
+  // A parent's last Stop said fullyIdle false for a subagent winding down: busy
+  // while its row shows, then an idle the board debounces, a daemon's row or not.
+  assert.deepEqual(agyClassify(pane('statusline-subagent-final'), after(false, { tasks: 0, daemons: 0 })), { status: 'working' });
+  // agy takes the area away with its last row, rule and all.
+  const gone = pane('statusline-subagent-final').replace(/^ {2}● Agent\(self: Sleep Runner\)[^\n]*\n─+\n/m, '');
+  assert.ok(gone !== pane('statusline-subagent-final') && agyComposer(gone) === '' && !hasBackgroundShell(gone, 'agy'));
+  assert.deepEqual(agyClassify(gone, after(false, { tasks: 0, daemons: 0 })), { status: 'idle' });
+  // The subagent's own Stop (fullyIdle true) came 0.6 s after the parent's: the
+  // parent is not waiting to wake, so that idle is done at once.
+  const wound = { turn: { ...STOP(false), subagentStoppedAt: 1700 }, tasks: { tasks: 0, daemons: 1 }, now: 2000 };
+  assert.deepEqual(agyClassify(gone, wound), { status: 'idle', rawStatus: 'idle' });
+  assert.deepEqual(agyClassify(pane('statusline-subagent-final'), { ...wound, tasks: { tasks: 0, daemons: 0 } }), { status: 'working' }, 'not while a row still shows');
+  assert.deepEqual(agyClassify(gone, { ...wound, turn: { ...wound.turn, subagentStoppedAt: 900 } }), { status: 'idle' }, 'a subagent that stopped before it');
+  assert.deepEqual(agyClassify(pane('statusline-daemon'), after(false, { tasks: 0, daemons: 1 })), { status: 'idle' }, 'a daemon\'s row is never a wait');
+  // A daemon leaves Stop's fullyIdle true (agy 1.5.19): done at once.
+  assert.deepEqual(agyClassify(pane('statusline-daemon'), after(true, { tasks: 0, daemons: 1 })), { status: 'idle', rawStatus: 'idle' });
+  assert.deepEqual(agyClassify(pane('statusline-daemon'), after(true, null)), { status: 'idle', rawStatus: 'idle' });
+  assert.deepEqual(agyClassify(pane('statusline-daemon'), after(undefined, null)), { status: 'idle', rawStatus: 'idle' }, 'a Stop from an agy that sends no fullyIdle');
+});
+
+test('a task, daemon or subagent row reads as a background job, under agy\'s own footer or a status line', () => {
+  assert.equal(agy.terminal.backgroundShellPattern, AGY_BACKGROUND_RE);
+  for (const name of ['task-idle', 'task-working', 'task-draft', 'task-plan', 'subagent-idle', 'subagent-blocked', 'statusline-timer',
+    'statusline-subagent-wait', 'statusline-subagent-final', 'statusline-task-wait', 'statusline-daemon'])
+    assert.equal(hasBackgroundShell(pane(name), 'agy'), true, name);
+  for (const name of ['statusline-idle', 'statusline-working', 'statusline-reply', 'statusline-permission', 'statusline-declined',
+    'statusline-slash-menu', 'statusline-tasks-panel', 'footer-interrupted', 'accept-edits', 'plan'])
+    assert.equal(hasBackgroundShell(pane(name), 'agy'), false, name);
+  for (const text of [IDLE, MENU, BUSY]) assert.equal(hasBackgroundShell(text, 'agy'), false);
+  // The footer's count alone, and no area: a multi-line draft, or a reply's own rules, which are indented.
+  assert.equal(hasBackgroundShell(`${RULE}\n>\n${RULE}\n? for shortcuts   Gemini 4 Neon · medium · 2 subagent(s)\n`, 'agy'), true);
+  assert.equal(hasBackgroundShell(`${RULE}\n> line one\n  line two\n${RULE}\nmy-status\n`, 'agy'), false);
+  assert.equal(hasBackgroundShell(`  ${RULE}\n  a reply\n  ${RULE}\n${RULE}\n>\n${RULE}\nmy-status\n`, 'agy'), false);
+});
+
+// The auto-suspend guard and the board's JOB state read the graph's
+// hasBackgroundShell, which comes off the pane (state-reader.js).
+test('an idle agy card with a daemon running reports hasBackgroundShell, so it is not suspended', async () => {
+  const card = `card-daemon-${process.pid}`;
+  const sm = new SessionManager();
+  sm._save = () => {};
+  sm.map.clear();
+  sm.map.set(card, { agent: 'agy', tmux: `ag_${card}`, cwd: '/work/repo', intent: 'start the dev server', createdAt: T0 });
+  sm.alive = new Set([`ag_${card}`]);
+  const tmuxPane = { tmuxName: `ag_${card}`, socket: '', claudePid: null, agent: 'agy', cwd: '/work/repo', command: 'agy', paneTitle: '' };
+  const graphFor = async (text) => (await buildGraph(sm, async () => ({}), { runtimeResolver: () => ({}), discover: async () => [tmuxPane], capture: async () => text })).sessions.find((s) => s.sessionId === card);
+  const node = await graphFor(pane('statusline-daemon'));
+  assert.equal(node.status, 'idle');
+  assert.equal(node.hasBackgroundShell, true);
+  const candidate = (n) => ({ sessionId: card, managed: true, attached: false, status: n.status, hasBackgroundShell: n.hasBackgroundShell, lastActivity: 0 });
+  assert.deepEqual(suspendableSessions([candidate(node)], { idleMs: 1, now: Date.now() }), []);
+  const quiet = await graphFor(pane('statusline-idle'));
+  assert.equal(quiet.hasBackgroundShell, false);
+  assert.equal(suspendableSessions([candidate(quiet)], { idleMs: 1, now: Date.now() }).length, 1, 'with nothing running it is');
 });
 
 test('a mode placeholder in an empty composer reads as empty', () => {
