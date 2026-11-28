@@ -308,6 +308,13 @@ export function waitingReasonFor(adapter, rawStatus, paneText) {
     : { waitingReason: 'permission', autoBlockSeconds: null };
 }
 
+// What an agent's pane classifier needs to know about this card beyond its
+// pane (agy: the turn its hooks recorded, agy.js). Read from this machine, so
+// never asked for a card at a location.
+function paneOptions(agentId, cardId) {
+  try { return adapterFor(agentId).terminal.classifyOptions?.({ sessionId: cardId }); } catch { return undefined; }
+}
+
 export function apiErrorPromotion(status, apiError, apiErrorText) {
   if (!apiError || status === 'working' || status === 'needs-you') return null;
   return { status: 'needs-you', waitingFor: apiErrorText || 'API error', waitingReason: apiErrorReason(apiErrorText) };
@@ -565,7 +572,7 @@ export async function buildGraph(sessionManager, enrich, { runtimeResolver = res
         status = c.status;
         scrapeWaitingFor = c.waitingFor;
         scrapeWaitingReason = c.waitingReason || null;
-      } else status = paneText === '' ? 'unknown' : classifyPane(paneText, agentId).status;
+      } else status = paneText === '' ? 'unknown' : classifyPane(paneText, agentId, paneOptions(agentId, s.sessionId)).status;
     }
     // Claude's own 'shell' status (→ working) means "a Bash tool is tracked as
     // live" — it covers both a still-blocking foreground command AND a detached
@@ -736,13 +743,17 @@ export async function buildGraph(sessionManager, enrich, { runtimeResolver = res
     // status above already has its own waitingFor (needs-you) or none (working/idle).
     let scrapeWaitingFor = null;
     let scrapeWaitingReason = null;
+    let scrapeRawStatus = null;
     if (status === 'scrape') {
       const c = adapterFor(agentId).statusSource === 'codex-rollout' && !remote
         ? await codexStatus({ liveSid: live?.liveSid || appEntry.liveSessionId, paneText })
-        : paneText === '' ? { status: 'unknown' } : classifyPane(paneText, agentId);
+        : paneText === '' ? { status: 'unknown' } : classifyPane(paneText, agentId, remote ? undefined : paneOptions(agentId, realSid));
       status = c.status;
       scrapeWaitingFor = c.waitingFor || null;
       scrapeWaitingReason = c.waitingReason || null;
+      // A classifier that read more than the pane (agy's hook-recorded turn)
+      // says so here, and the board takes its status without debouncing it.
+      scrapeRawStatus = c.rawStatus ?? null;
     }
     // Same override as the managed-session pass above: Claude's 'shell' status
     // can go stale for as long as a detached background job runs, well past the
@@ -784,7 +795,7 @@ export async function buildGraph(sessionManager, enrich, { runtimeResolver = res
       ),
       status,
       hasBackgroundShell,
-      rawStatus: null,
+      rawStatus: scrapeRawStatus,
       waitingFor: apiError ? apiError.waitingFor : (live?.waitingFor || scrapeWaitingFor || null),
       waitingReason: apiError ? apiError.waitingReason : (waiting?.waitingReason ?? (status === 'needs-you' ? (live?.waitingReason || scrapeWaitingReason) : null)),
       autoBlockSeconds: waiting?.autoBlockSeconds ?? null,

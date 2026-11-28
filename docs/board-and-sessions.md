@@ -124,7 +124,7 @@ model**.
   Accept edits and Plan map to agy's default, accept-edits and plan modes, and Bypass to
   `--dangerously-skip-permissions`.
 - **Where it runs:** each launch adds the board's plugin folder (`~/.agent-wrangler/agy/root`) as a
-  workspace, which gives the session the board's MCP tools and a start-up hook. The launch folder is
+  workspace, which gives the session the board's MCP tools and its hooks. The launch folder is
   trusted, and the board's tools allowed, for that session only; your `~/.gemini` is never written.
 - **Board tools:** agy starts a plugin's MCP server only when something first needs it, and a turn
   gets only the tools connected when it starts. Left alone, the first turn of every launch and every
@@ -143,7 +143,9 @@ model**.
 What agy sessions do not have yet: Fork (agy's own `/fork` switches the running session to the copy, so
 the board offers no Fork for agy cards), phone Remote Control, `disallowedTools`, switching model
 mid-conversation, a context-window figure, mail during a running turn, the PR-attach hook, or sub-agent
-detail. Status comes from the terminal screen. The board's instructions and skill catalogue reach agy as
+detail. Status comes from the terminal screen and from the plugin's hooks, which record when each turn
+starts and stops, so a custom status line (`/statusline`) in place of agy's footer still shows a card
+busy while it works and done when it finishes. The board's instructions and skill catalogue reach agy as
 a system message when a conversation starts.
 
 ## Organise work with tasks
