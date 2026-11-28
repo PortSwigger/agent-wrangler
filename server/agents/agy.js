@@ -9,7 +9,7 @@ import { worktreeGuardrailPrompt } from '../worktree.js';
 import { MCP_SERVER_NAME, mcpUrl, prAttachUrl, prModelUrl } from '../mcp/client-config.js';
 import { agyCostUsd } from '../pricing.js';
 import { PLUGIN_NAME, allowedAgyTools, ensureAgyRoot } from './agy-config.js';
-import { AGY_DIR, IDS_DIR, MIRROR_DIR, conversationCwd, discoverAgyLiveId, forEachMirrorLine, syncMirror } from './agy-db.js';
+import { AGY_DIR, IDS_DIR, MIRROR_DIR, conversationCwd, discoverAgyLiveId, forEachMirrorLine, recordedLiveId, syncMirror } from './agy-db.js';
 import { createAgyChatScanner, extractAgyLine, mightCarryAgyChat, mightCarryAgyText } from './agy-transcript.js';
 import { activityInRangeAgy, agySources, analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { readAgySettingsModel, resolveAgyAutoEffort } from './auto-effort.js';
@@ -434,7 +434,12 @@ export const agy = {
   },
 
   discoverLiveId(opts) { return Promise.resolve(discoverAgyLiveId(opts)); },
-  readLive() { return null; },
+  // The conversation the hook recorded for the card, which `/clear` moves
+  // (recordedLiveId). Status still comes off the pane.
+  readLive({ sessionId } = {}) {
+    const liveSid = recordedLiveId(sessionId);
+    return liveSid ? { liveSid, status: 'unknown', name: null, waitingFor: null } : null;
+  },
   analyze(liveSid, opts) { return analyzeAgy(liveSid, opts); },
   listResumable(excludeIds, opts) { return listResumableAgy(excludeIds, opts); },
   activityInRange(liveSid, startMs, endMs) { return activityInRangeAgy(liveSid, startMs, endMs); },

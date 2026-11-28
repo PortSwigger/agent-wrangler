@@ -10,14 +10,15 @@ import { collectLaunchContext } from '../launch-context.js';
 import { runtimeFor } from '../runtimes/index.js';
 import { adapterFor, effortError, launchTargetError, modelPillFor, providerMetadata, supportsRemoteControl } from './index.js';
 import { decode, encode, msgAt, strAt, timestamp } from './agy-proto.js';
-import { BOARD_ROOT, conversationCwd, discoverAgyLiveId, readConversation, syncMirror } from './agy-db.js';
+import { AGY_DIR, BOARD_ROOT, IDS_DIR, conversationCwd, discoverAgyLiveId, readConversation, recordedLiveId, syncMirror } from './agy-db.js';
 import { DATA_DIR } from '../data-dir.js';
 import { createAgyChatScanner, extractAgyLine } from './agy-transcript.js';
-import { analyzeAgy, listResumableAgy } from './agy-usage.js';
+import { analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { ensureAgyRoot, pluginFiles } from './agy-config.js';
 import { sessionStart } from './agy-hook.js';
 import { alwaysLoaded, messagesOf } from './agy-mcp-bridge.js';
 import { SessionManager } from '../session-manager.js';
+import { buildGraph } from '../state-reader.js';
 import { resolveHeadlessTarget } from '../headless.js';
 import { agyCostUsd } from '../pricing.js';
 import { dispatchModels } from './listing.js';
@@ -270,6 +271,95 @@ test('discovery takes the hook record, else the newest conversation begun in the
   assert.equal(discoverAgyLiveId({ sessionId: 'card', cwd, agyDir, idsDir, mintedAfter: Date.now() + 60_000 }), null);
   fs.writeFileSync(path.join(idsDir, 'card.json'), JSON.stringify({ conversationId: other, at: Date.now() }));
   assert.equal(discoverAgyLiveId({ sessionId: 'card', cwd, agyDir, idsDir }), other);
+});
+
+// `/clear` in agy starts a fresh conversation in the same pane. The board's
+// SessionStart hook moves the card's record to it, and the graph tick is what
+// repoints the card (agy.readLive → noteLiveSessionId). These use the real
+// AGY_DIR and IDS_DIR, which test-setup.js points at throwaway folders.
+const OLD = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+function clearedAgyCard(card, newId) {
+  const sm = new SessionManager();
+  sm._save = () => {};
+  sm.map.clear();
+  sm.map.set(card, { agent: 'agy', tmux: `ag_${card}`, cwd: '/work/repo', intent: 'fix the login page', liveSessionId: OLD, createdAt: T0 });
+  sm.alive = new Set([`ag_${card}`]);
+  makeDb(AGY_DIR, OLD, CONVERSATION);
+  sessionStart({ conversationId: newId }, { AW_SESSION_ID: card, AW_AGY_IDS_DIR: IDS_DIR, AW_AGY_CWD: '/work/repo' });
+  const pane = { tmuxName: `ag_${card}`, socket: '', claudePid: null, agent: 'agy', cwd: '/work/repo', command: 'agy', paneTitle: '' };
+  const tick = () => buildGraph(sm, async () => ({}), { runtimeResolver: () => ({}), discover: async () => [pane], capture: async () => '' });
+  return { sm, tick, entry: () => sm.map.get(card) };
+}
+
+test('an agy card\'s liveSessionId follows the recorded post-/clear conversation, with the old id in priorLiveSessionIds', async () => {
+  const NEW = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+  const { tick, entry } = clearedAgyCard('card-clear', NEW);
+  makeDb(AGY_DIR, NEW, CONVERSATION);
+  const graph = await tick();
+  assert.equal(entry().liveSessionId, NEW, 'the card follows the conversation agy is on');
+  assert.deepEqual(entry().priorLiveSessionIds, [OLD], 'the pre-/clear conversation is kept for its spend');
+  assert.equal(graph.sessions.find((s) => s.sessionId === 'card-clear').liveSessionId, NEW);
+  await tick();
+  assert.deepEqual(entry().priorLiveSessionIds, [OLD], 'unchanged on the next tick');
+});
+
+test('the swap waits until the new conversation\'s database exists', async () => {
+  const NEW = 'cccccccc-3333-4333-8333-cccccccccccc';
+  const { tick, entry } = clearedAgyCard('card-wait', NEW);
+  assert.equal(recordedLiveId('card-wait'), null, 'recorded, but agy has no database for it yet');
+  assert.equal(agy.readLive({ sessionId: 'card-wait' }), null);
+  await tick();
+  assert.equal(entry().liveSessionId, OLD, 'still on the resumable conversation');
+  assert.equal(entry().priorLiveSessionIds, undefined);
+  makeDb(AGY_DIR, NEW, CONVERSATION);
+  assert.equal(agy.readLive({ sessionId: 'card-wait' }).liveSid, NEW);
+  await tick();
+  assert.equal(entry().liveSessionId, NEW);
+  assert.deepEqual(entry().priorLiveSessionIds, [OLD]);
+});
+
+test('agy readLive reads nothing without a card id or a record', () => {
+  assert.equal(agy.readLive(), null);
+  assert.equal(agy.readLive({ sessionId: 'card-never-launched' }), null);
+});
+
+// Each conversation's replies land on its own day: the pre-/clear one on T0's,
+// the post-/clear one on the next.
+const turn = (at, text) => [
+  step(14, { at, user: text }),
+  step(15, { at: at + 1000, reply: { text: 'Done.' }, usage: { input: 1000, output: 50, cacheRead: 0, thinking: 0 } }),
+];
+
+test('agy daily and monthly usage give a row for both the pre- and post-/clear conversations, owner only on the current one', async () => {
+  const before = 'dddddddd-4444-4444-8444-dddddddddddd';
+  const after = 'eeeeeeee-5555-4555-8555-eeeeeeeeeeee';
+  makeDb(AGY_DIR, before, turn(T0, 'first task'));
+  makeDb(AGY_DIR, after, turn(T0 + 86_400_000, 'second task'));
+  const entry = { agent: 'agy', liveSessionId: after, priorLiveSessionIds: [before, after] };
+  const raw = [];
+  const failed = await scanDaily({
+    cardId: 'card-usage', entry, task: { key: 'adhoc' }, raw,
+    blankTokens: () => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }),
+    dayKeyOf: (ts) => new Date(ts).toISOString().slice(0, 10),
+  });
+  assert.equal(failed, 0);
+  assert.deepEqual(raw.map((r) => [path.basename(r.file, '.jsonl'), r.owner, Object.keys(r.days)]), [
+    [after, true, ['2026-11-21']],
+    [before, false, ['2026-11-20']],
+  ], 'one row per conversation, current first, a repeated id counted once');
+  assert.ok(raw.every((r) => Object.values(r.days)[0].usd > 0));
+
+  const sessions = [];
+  const unresolved = await scanMonth({
+    cardId: 'card-usage', entry, agent: 'agy', label: 'x', sessions, taskNameFor: () => null,
+    monthStart: Date.UTC(2026, 10, 1), monthEnd: Date.UTC(2026, 11, 1),
+  });
+  assert.equal(unresolved, 0);
+  assert.deepEqual(sessions.map((s) => [path.basename(s.file, '.jsonl'), s.owner, s.tokens.input]), [
+    [after, true, 1000],
+    [before, false, 1000],
+  ]);
+  assert.equal(await scanMonth({ cardId: 'card-none', entry: { agent: 'agy' }, sessions: [], taskNameFor: () => null, monthStart: 0, monthEnd: 1 }), 1, 'a card with no conversation on disk is unresolved');
 });
 
 // Panes captured from agy 1.5.13 (paths shortened).
