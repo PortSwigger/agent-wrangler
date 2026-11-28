@@ -4,6 +4,7 @@ import { dispatchPick, readDispatchPick, saveDispatchPick } from './dispatch-pre
 import { createDispatchModelPicker } from './dispatch-model-picker.js';
 import { effortsOf } from './model-front.js';
 import { createSoundMigration } from './sound-migration.js';
+import { settledStatus } from './settled-status.js';
 /* global Terminal, FitAddon, WebLinksAddon, ClipboardAddon, Unicode11Addon */
 import {
   snoozePhase, resolveUntil, wakeLabel,
@@ -3962,14 +3963,9 @@ function armNewTask(on) {
 // settles once observed on two consecutive polls. Hook-driven sessions (rawStatus
 // set) are authoritative and don't flap, so they settle instantly — no latency
 // hit on the common case; only the flappy scrape/resume-fork sessions pay the
-// extra poll.
+// extra poll (settled-status.js).
 let prevStatusById = new Map(); // last *settled* status — drives the transition
 let lastRawById = new Map();    // last raw observation — confirms a status settling
-
-function settledStatus(s, prevSettled) {
-  if (s.rawStatus != null) return s.status;
-  return s.status === lastRawById.get(s.sessionId) ? s.status : (prevSettled ?? s.status);
-}
 
 function trackJustFinished(sessions) {
   const nextRaw = new Map();
@@ -3982,7 +3978,7 @@ function trackJustFinished(sessions) {
   let playFinishCue = false;
   for (const s of sessions) {
     const prev = prevStatusById.get(s.sessionId);
-    const settled = settledStatus(s, prev);
+    const settled = settledStatus(s, prev, lastRawById.get(s.sessionId));
     if (prev === 'working' && settled === 'idle') {
       justFinished.add(s.sessionId); jfChanged = true;
       if (!playFinishCue && !focusSuppresses('session', s.sessionId) && !notifSnooze.allActive()) playFinishCue = true;

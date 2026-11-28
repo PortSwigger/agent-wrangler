@@ -145,8 +145,12 @@ the board offers no Fork for agy cards), phone Remote Control, `disallowedTools`
 mid-conversation, a context-window figure, mail during a running turn, the PR-attach hook, or sub-agent
 detail. Status comes from the terminal screen and from the plugin's hooks, which record when each turn
 starts and stops, so a custom status line (`/statusline`) in place of agy's footer still shows a card
-busy while it works and done when it finishes. The board's instructions and skill catalogue reach agy as
-a system message when a conversation starts.
+busy while it works and done when it finishes. On the screen, agy's spinner row above the prompt box
+says a turn runs whatever its text, with or without a timer after it, and with a tip or a queued message
+under it. When the hooks say a turn is still running but the screen reads idle (a frame that missed the
+spinner, or a turn ended by Esc or a declined prompt, neither of which runs the Stop hook), the card
+must read idle twice in a row before it shows done, so one odd frame cannot flash done mid-turn. The
+board's instructions and skill catalogue reach agy as a system message when a conversation starts.
 
 ## Organise work with tasks
 

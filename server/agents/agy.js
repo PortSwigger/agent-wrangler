@@ -25,7 +25,8 @@ import { agyToolPolicyDeny, rulesForAgent } from '../tool-policy.js';
 //     replaces the footer that says a turn runs but not the spinner row above
 //     the prompt box; the plugin's PreInvocation and Stop hooks record each
 //     turn too (agy-db.js recordedTurn), which covers a frame without the
-//     spinner and marks the status as one the board need not debounce;
+//     spinner and, where it agrees with the pane, marks the status as one the
+//     board need not debounce;
 //   - the board's MCP tools reach a turn only once agy has started the plugin's
 //     MCP server, which it does lazily, so the board starts it from the pane
 //     before the first turn (`terminal.warmUp`) and types the first prompt
@@ -211,11 +212,16 @@ const NEEDS_YOU_RE = /Do you trust the contents of this project|Requesting permi
 const BUSY_FOOTER_RE = /esc to (?:cancel|interrupt|stop)/i;
 const IDLE_FOOTER_RE = /\? for shortcuts/;
 const MENU_RE = /↑\/↓ Navigate/;
-// While a turn runs agy also draws a spinner row just above the prompt box, a
-// braille frame and what it is doing (`⣽  Working...`, `⣯  Running command...`),
-// at times with a `└ Tip: …` row under it. No status line replaces that row.
-const SPINNER_RE = /^[\u2800-\u28ff]\s+\S.*\.\.\.$/;
+// While a turn runs agy also draws a spinner row above the prompt box, from its
+// first column: a braille frame and what it is doing (`⣽  Working...`), its
+// thinking summary cut short, or either with a timer after it
+// (`⢿  Running command... 12s`, agy 1.5.19). Under it may sit a `└ Tip: …` row
+// and a queued message (`▸ … (alt+m to send immediately)`). No status line
+// replaces the spinner row. Reply text above it is indented, so a braille
+// character in a reply never reads as the spinner.
+const SPINNER_RE = /^[\u2801-\u28ff]\s+\S/;
 const TIP_RE = /^└ Tip:/;
+const SPINNER_ROWS = 6;
 
 function lines(text, n = 40) {
   return plain(text).split('\n').filter((l) => l.trim()).slice(-n);
@@ -240,11 +246,14 @@ function agyPromptBox(all) {
   return null;
 }
 
-// The spinner row above the prompt box, past any tip under it.
+// The spinner row among the last few rows above the prompt box. A tip sits
+// under the spinner, so the tip and every row it wraps onto are skipped rather
+// than counted towards those few.
 function spinnerShown(all, box) {
-  const rows = all.slice(0, box.top).map((l) => l.trim()).filter(Boolean).slice(-2);
-  const row = TIP_RE.test(rows.at(-1) || '') ? rows.at(-2) : rows.at(-1);
-  return SPINNER_RE.test(row || '');
+  let rows = all.slice(0, box.top).filter((l) => l.trim());
+  const tip = rows.findLastIndex((l, i) => i >= rows.length - SPINNER_ROWS && TIP_RE.test(l.trim()));
+  if (tip >= 0) rows = rows.slice(0, tip);
+  return rows.slice(-SPINNER_ROWS).some((l) => SPINNER_RE.test(l));
 }
 
 // An empty composer in a non-default mode shows a hint in place of the draft:
@@ -294,13 +303,16 @@ export const TURN_GRACE_MS = 10_000;
 // own busy footer, or the spinner row a status line does not replace); then a
 // model call the hooks recorded within the grace, unless agy's own footer is
 // drawn and says it waits. A Stop reads idle at once.
-// With a turn recorded the answer carries it as `rawStatus`: the board then
-// takes the status as it comes, as it does a Claude session's hook-written one,
-// rather than waiting to see a scraped status twice before a working → idle
-// counts as finished (public/app.js settledStatus).
+// When the recorded turn agrees with the answer (a Stop and an idle pane, or a
+// running turn and a working one) the answer carries it as `rawStatus`: the
+// board then takes the status as it comes, as it does a Claude session's
+// hook-written one, rather than waiting to see a scraped status twice before a
+// working → idle counts as finished (public/app.js settledStatus). A running
+// turn whose pane reads idle is the pane's word alone, so it carries none: one
+// frame that hides the spinner mid-turn must not count as a finish.
 export function agyClassify(text, { turn = null, now = Date.now() } = {}) {
   const result = agyPaneStatus(text, turn, now);
-  return turn ? { ...result, rawStatus: turn.state } : result;
+  return turn?.state === result.status ? { ...result, rawStatus: turn.state } : result;
 }
 
 function agyPaneStatus(text, turn, now) {
