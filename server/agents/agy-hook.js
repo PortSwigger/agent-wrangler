@@ -6,9 +6,10 @@
 //     ($AW_AGY_IDS_DIR/<card>.json) and the folder it was launched in
 //     ($AW_AGY_IDS_DIR/conversations/<id>.json), and on a conversation's first start hands
 //     agy the launch's instructions ($AW_AGY_CONTEXT) as a system message.
-//   PreInvocation / Stop: record whether the card's conversation is mid-turn
-//     ($AW_AGY_IDS_DIR/turns/<card>.json), which the board reads for its status
-//     (agy.js agyClassify) since a custom status line hides agy's own busy footer.
+//   PreInvocation / PostInvocation / Stop: record whether the card's
+//     conversation is mid-turn ($AW_AGY_IDS_DIR/turns/<card>.json), which the
+//     board reads for its status (agy.js agyClassify) since a custom status line
+//     hides agy's own busy footer.
 // A subagent runs these hooks too, under a conversation id of its own (agy
 // 1.5.15 and 1.5.19): its SessionStart arrives mid-turn with no user input, and
 // its Stop while the parent still works, so neither is taken for the card's.
@@ -25,6 +26,7 @@ const write = (f, body) => {
 };
 const cardFile = (dir, card) => path.join(dir, `${path.basename(card)}.json`);
 export const turnFile = (dir, card) => path.join(dir, 'turns', `${path.basename(card)}.json`);
+export const TURN_EVENTS = ['PreInvocation', 'PostInvocation', 'Stop'];
 
 export function sessionStart(payload, env = process.env, now = Date.now()) {
   const id = payload?.conversationId;
@@ -50,8 +52,10 @@ export function sessionStart(payload, env = process.env, now = Date.now()) {
   return { injectSteps: [{ systemMessage: { systemMessage: context } }] };
 }
 
-// PreInvocation runs before each model call of a turn and Stop when the turn
-// ends, though not when an Esc or a declined permission prompt ends it.
+// PreInvocation runs before each model call of a turn, PostInvocation once that
+// call and the tools it asked for are done (agy 1.5.19: a command still running
+// after 10 s goes to the background), and Stop when the turn ends, though not
+// when an Esc or a declined permission prompt ends it.
 export function turnEvent(event, payload, env = process.env, now = Date.now()) {
   const id = payload?.conversationId;
   const card = env.AW_SESSION_ID;
@@ -68,7 +72,7 @@ async function main() {
   for await (const chunk of process.stdin) { input += chunk; if (input.length > 1024 * 1024) break; }
   const payload = JSON.parse(input || '{}');
   const event = process.argv[2];
-  if (event === 'PreInvocation' || event === 'Stop') { turnEvent(event, payload); return; }
+  if (TURN_EVENTS.includes(event)) { turnEvent(event, payload); return; }
   const out = event === 'SessionStart' ? sessionStart(payload) : null;
   if (out) process.stdout.write(JSON.stringify(out));
 }

@@ -5,12 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { AGY_TOOL_PREFIX, TURN_GRACE_MS, agy, agyClassify, agyComposer, agyFooterModel, agyInstructions, agyLaunchSecretEnv, agyModeArgs, agyModelArgs, agySessionSettings } from './agy.js';
+import { AGY_TOOL_PREFIX, TURN_STALE_MS, agy, agyClassify, agyComposer, agyFooterModel, agyInstructions, agyLaunchSecretEnv, agyModeArgs, agyModelArgs, agySessionSettings } from './agy.js';
 import { collectLaunchContext } from '../launch-context.js';
 import { runtimeFor } from '../runtimes/index.js';
 import { adapterFor, effortError, launchTargetError, modelPillFor, providerMetadata, supportsRemoteControl } from './index.js';
 import { decode, encode, msgAt, strAt, timestamp } from './agy-proto.js';
-import { AGY_DIR, BOARD_ROOT, IDS_DIR, clearRecordedTurn, conversationCwd, discoverAgyLiveId, readConversation, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
+import { AGY_DIR, BOARD_ROOT, IDS_DIR, clearRecordedTurn, conversationCwd, conversationInFlight, discoverAgyLiveId, readConversation, recordedLiveId, recordedTurn, syncMirror } from './agy-db.js';
 import { DATA_DIR } from '../data-dir.js';
 import { createAgyChatScanner, extractAgyLine } from './agy-transcript.js';
 import { analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
@@ -125,13 +125,13 @@ test('registry: agy is a provider with no fork, remote control or Claude models'
   assert.ok(agy.matchProcess('/Users/me/.local/bin/agy --mode auto') && !agy.matchProcess('agyx'));
 });
 
-test('the board plugin carries a stdio MCP bridge and the SessionStart, PreInvocation and Stop hooks', () => {
+test('the board plugin carries a stdio MCP bridge and the SessionStart, PreInvocation, PostInvocation and Stop hooks', () => {
   const files = pluginFiles();
   const server = files['mcp_config.json'].mcpServers['agent-wrangler'];
   assert.equal(server.command, process.execPath);
   assert.match(server.args[0], /agy-mcp-bridge\.js$/);
   const hooks = files['hooks.json']['agent-wrangler'];
-  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'PreInvocation', 'Stop'], 'no per-tool hooks: agy runs each one synchronously in its loop');
+  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'PreInvocation', 'PostInvocation', 'Stop'], 'no per-tool hooks: agy runs each one synchronously in its loop');
   for (const event of Object.keys(hooks)) assert.match(hooks[event][0].command, new RegExp(`agy-hook\\.js' '${event}'$`));
   const root = ensureAgyRoot({ root: tmp() });
   assert.ok(fs.existsSync(path.join(root, '.agents', 'plugins', 'agent-wrangler', 'plugin.json')));
@@ -150,7 +150,7 @@ test('SessionStart records the conversation and hands over instructions once', (
 const SUB = '22222222-3333-4444-8555-666666666666';
 const turnOf = (dir, card) => JSON.parse(fs.readFileSync(turnFile(dir, card), 'utf8'));
 
-test('PreInvocation and Stop record the card\'s turn, and a subagent\'s are ignored', () => {
+test('PreInvocation, PostInvocation and Stop record the card\'s turn, and a subagent\'s are ignored', () => {
   const dir = tmp();
   const env = { AW_SESSION_ID: 'card-9', AW_AGY_IDS_DIR: dir };
   turnEvent('PreInvocation', { conversationId: ID }, env, 10);
@@ -158,13 +158,17 @@ test('PreInvocation and Stop record the card\'s turn, and a subagent\'s are igno
   sessionStart({ conversationId: ID, lastUserInput: 'fix it' }, env, 11);
   turnEvent('PreInvocation', { conversationId: ID }, env, 12);
   assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'working', at: 12 });
+  // PostInvocation runs once a model call and its tools are done.
+  turnEvent('PostInvocation', { conversationId: ID }, env, 12.5);
+  assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'working', at: 12.5 });
   // A subagent starts mid-turn: its SessionStart has no user input, and its own
   // turn ends while the parent's still runs (agy 1.5.15).
   sessionStart({ conversationId: SUB, lastUserInput: '' }, env, 13);
   turnEvent('PreInvocation', { conversationId: SUB }, env, 14);
+  turnEvent('PostInvocation', { conversationId: SUB }, env, 14.5);
   turnEvent('Stop', { conversationId: SUB, terminationReason: 'NO_TOOL_CALL' }, env, 15);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'card-9.json'), 'utf8')).conversationId, ID, 'the card stays on its own conversation');
-  assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'working', at: 12 });
+  assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'working', at: 12.5 });
   turnEvent('Stop', { conversationId: ID, terminationReason: 'NO_TOOL_CALL' }, env, 16);
   assert.deepEqual(turnOf(dir, 'card-9'), { conversationId: ID, state: 'idle', at: 16, reason: 'NO_TOOL_CALL' });
   turnEvent('Stop', { conversationId: ID }, {}, 17);
@@ -190,9 +194,9 @@ test('the board reads the turn of the conversation the card is on', () => {
   sessionStart({ conversationId: ID, lastUserInput: 'fix it' }, env, 1);
   assert.equal(recordedTurn('card-9', idsDir), null, 'no turn recorded yet');
   turnEvent('PreInvocation', { conversationId: ID }, env, 2);
-  assert.deepEqual(recordedTurn('card-9', idsDir), { state: 'working', at: 2 });
+  assert.deepEqual(recordedTurn('card-9', idsDir), { conversationId: ID, state: 'working', at: 2 });
   turnEvent('Stop', { conversationId: ID, terminationReason: 'NO_TOOL_CALL' }, env, 3);
-  assert.deepEqual(recordedTurn('card-9', idsDir), { state: 'idle', at: 3, reason: 'NO_TOOL_CALL' });
+  assert.deepEqual(recordedTurn('card-9', idsDir), { conversationId: ID, state: 'idle', at: 3, reason: 'NO_TOOL_CALL' });
   fs.writeFileSync(path.join(idsDir, 'card-9.json'), JSON.stringify({ conversationId: SUB, at: 4 }));
   assert.equal(recordedTurn('card-9', idsDir), null, 'a turn of the card\'s previous conversation is not its turn now');
   fs.writeFileSync(path.join(idsDir, 'card-9.json'), JSON.stringify({ conversationId: ID, at: 5 }));
@@ -289,6 +293,31 @@ test('the database reads as settled steps, and the mirror only grows', () => {
   makeDb(agyDir, ID, CONVERSATION.slice(0, 1));
   syncMirror(ID, { agyDir, mirrorDir });
   assert.match(fs.readFileSync(out, 'utf8').trim().split('\n').at(-1), /"rewindTo":1/);
+});
+
+// agy 1.5.19's step statuses (CortexStepStatus): 8 generating, 2 running, 9
+// waiting on a permission prompt, 3 done, 6 canceled (an Esc), 7 error (a
+// declined call). Real conversations showed each of these as the last step.
+test('the last step says whether a conversation\'s turn is still in flight', () => {
+  const agyDir = tmp();
+  const last = (s) => { makeDb(agyDir, ID, [CONVERSATION[0], s]); return conversationInFlight(ID, { agyDir })?.inFlight; };
+  const call = { id: 'c1', name: 'run_command', args: { CommandLine: 'sleep 60' } };
+  assert.equal(last(step(15, { at: T0, status: 8, reply: { text: '' } })), true, 'a model call under way');
+  assert.equal(last(step(132, { at: T0, status: 2, call })), true, 'a command running');
+  assert.equal(last(step(132, { at: T0, status: 9, call })), true, 'a permission prompt');
+  assert.equal(last(step(132, { at: T0, status: 6, call })), false, 'an Esc while a command ran');
+  assert.equal(last(step(15, { at: T0, status: 6, reply: { text: 'half a st' } })), false, 'an Esc mid-reply');
+  assert.equal(last(step(132, { at: T0, status: 7, call })), false, 'a declined call');
+  assert.equal(last(step(15, { at: T0, reply: { text: 'Done.' } })), false, 'a finished reply that calls no tool');
+  assert.equal(last(step(17, { at: T0, error: 'quota' })), false, 'an error step');
+  assert.equal(last(step(15, { at: T0, reply: { calls: [call] } })), null, 'a reply whose tool runs next');
+  assert.equal(last(step(132, { at: T0, call, output: 'ok' })), null, 'a tool\'s result');
+  assert.equal(last(step(14, { at: T0, user: 'go' })), null, 'a prompt');
+  assert.equal(last(step(101, { at: T0 })), null, 'a system message');
+  const file = makeDb(agyDir, ID, CONVERSATION);
+  assert.equal(conversationInFlight(ID, { agyDir }).at, fs.statSync(file).mtimeMs, 'when the database last changed');
+  assert.equal(conversationInFlight(SUB, { agyDir }), null, 'no database');
+  assert.equal(conversationInFlight('not-an-id', { agyDir }), null);
 });
 
 test('chat view, search and usage read the mirror', async () => {
@@ -475,7 +504,7 @@ test('a background task or subagent area under the prompt box leaves the status 
 test('a custom status line: the spinner row and the hooks\' turn say busy, dialogs still read off the pane', () => {
   const now = 1_000_000;
   const working = { turn: { state: 'working', at: now - 1000 }, now };
-  const stale = { turn: { state: 'working', at: now - TURN_GRACE_MS }, now };
+  const stale = { turn: { state: 'working', at: now - TURN_STALE_MS }, now };
   const idle = { turn: { state: 'idle', at: now - 500, reason: 'NO_TOOL_CALL' }, now };
   // Between turns, and in a frame without the spinner, the pane shows only the
   // prompt box and the status line's own output.
@@ -498,7 +527,7 @@ test('a custom status line: the spinner row and the hooks\' turn say busy, dialo
 test('the recorded turn rides along as rawStatus only when it agrees with the answer', () => {
   const now = 1_000_000;
   const working = { turn: { state: 'working', at: now - 1000 }, now };
-  const stale = { turn: { state: 'working', at: now - TURN_GRACE_MS }, now };
+  const stale = { turn: { state: 'working', at: now - TURN_STALE_MS }, now };
   const stop = { turn: { state: 'idle', at: now - 500, reason: 'NO_TOOL_CALL' }, now };
   // The hooks decided (the test above has a Stop and a fresh model call), or
   // the pane agrees with a running turn past the grace.
@@ -523,7 +552,7 @@ const SPINNING = ['statusline-timer', 'statusline-thinking-tip', 'statusline-que
 
 test('the spinner row reads working with a timer, a queued message or a Tip, wrapped or not, under it', () => {
   const now = 1_000_000;
-  const stale = { turn: { state: 'working', at: now - TURN_GRACE_MS }, now };
+  const stale = { turn: { state: 'working', at: now - TURN_STALE_MS }, now };
   for (const name of SPINNING) {
     assert.deepEqual(agyClassify(pane(name)), { status: 'working' }, name);
     assert.deepEqual(agyClassify(pane(name), stale), { status: 'working', rawStatus: 'working' }, name);
@@ -555,6 +584,57 @@ test('agy\'s own footer saying it waits outranks a model call the hooks just rec
   assert.equal(agyClassify(pane('task-idle'), working).status, 'idle');
   assert.equal(agyClassify(IDLE, working).status, 'idle');
   assert.equal(agyClassify(pane('task-draft'), working).status, 'working', 'a draft hides the hint, so the turn decides');
+});
+
+// Panes captured from agy 1.5.19: an Esc while a command ran and a declined
+// permission prompt, both under the custom status line (agy draws its
+// Interrupted row under the declined one), and an Esc under agy's own footer,
+// which then says it waits. None of these runs the Stop hook.
+test('a turn an Esc or a declined prompt ended reads idle though the hooks still say it runs', () => {
+  const now = 1_000_000;
+  const working = { turn: { state: 'working', at: now - 1000 }, now };
+  for (const name of ['statusline-interrupted', 'statusline-esc-command', 'statusline-declined', 'footer-interrupted'])
+    assert.deepEqual(agyClassify(pane(name), working), { status: 'idle' }, name);
+  // A mark an earlier turn left sits above the prompt that began this one.
+  assert.ok(pane('statusline-idle').includes('User declined the tool call'));
+  assert.deepEqual(agyClassify(pane('statusline-idle'), working), { status: 'working', rawStatus: 'working' });
+  const mark = '  ⎿  Interrupted · What should Antigravity CLI do instead?';
+  assert.ok(pane('statusline-esc-command').includes(mark));
+  assert.equal(agyClassify(pane('statusline-esc-command').replace(mark, `${mark}\n\n> and now this`), working).status, 'working');
+  assert.equal(agyClassify(pane('statusline-esc-command').replace(mark, '  Interrupted · What should Antigravity CLI do instead?'), working).status, 'working', 'reply text is not the mark');
+});
+
+test('a recorded turn runs on past a minute-long tool phase, until nothing has moved for TURN_STALE_MS', () => {
+  const now = 10_000_000;
+  const since = (ms, steps = null) => ({ turn: { state: 'working', at: now - ms }, steps, now });
+  assert.equal(TURN_STALE_MS, 15 * 60_000);
+  assert.deepEqual(agyClassify(pane('statusline-idle'), since(60_000)), { status: 'working', rawStatus: 'working' });
+  assert.deepEqual(agyClassify(pane('statusline-idle'), since(TURN_STALE_MS)), { status: 'idle' });
+  assert.deepEqual(agyClassify(pane('statusline-idle'), since(TURN_STALE_MS, { inFlight: true, at: now - 1000 })), { status: 'working', rawStatus: 'working' }, 'a database that changed since');
+});
+
+test('the conversation\'s last step ends a recorded turn only when written after the hooks ran', () => {
+  const now = 1_000_000;
+  const turn = { state: 'working', at: now - 5000 };
+  const read = (steps, name = 'statusline-idle') => agyClassify(pane(name), { turn, steps, now });
+  assert.deepEqual(read({ inFlight: false, at: now - 1000 }), { status: 'idle' }, 'cut short or finished since: an idle the board debounces');
+  assert.deepEqual(read({ inFlight: false, at: now - 9000 }), { status: 'working', rawStatus: 'working' }, 'the end of the turn before');
+  for (const steps of [{ inFlight: true, at: now - 1000 }, { inFlight: null, at: now - 1000 }, null])
+    assert.deepEqual(read(steps), { status: 'working', rawStatus: 'working' }, JSON.stringify(steps));
+  assert.equal(read({ inFlight: false, at: now }, 'statusline-timer').status, 'working', 'the spinner row outranks it');
+});
+
+test('classifyOptions reads the card\'s turn, and its conversation\'s last step only while the turn runs', () => {
+  const card = `card-steps-${process.pid}`;
+  const conversation = '33333333-4444-4555-8666-777777777777';
+  const env = { AW_SESSION_ID: card, AW_AGY_IDS_DIR: IDS_DIR };
+  sessionStart({ conversationId: conversation, lastUserInput: 'go' }, env, 1);
+  turnEvent('PreInvocation', { conversationId: conversation }, env, 2);
+  assert.deepEqual(agy.terminal.classifyOptions({ sessionId: card }), { turn: { conversationId: conversation, state: 'working', at: 2 }, steps: null }, 'no database yet');
+  makeDb(AGY_DIR, conversation, [CONVERSATION[0], step(132, { at: T0, status: 6, call: { id: 'c1', name: 'run_command', args: {} } })]);
+  assert.equal(agy.terminal.classifyOptions({ sessionId: card }).steps.inFlight, false);
+  turnEvent('Stop', { conversationId: conversation }, env, 3);
+  assert.equal(agy.terminal.classifyOptions({ sessionId: card }).steps, null, 'a Stop needs no database read');
 });
 
 test('a mode placeholder in an empty composer reads as empty', () => {
