@@ -482,8 +482,6 @@ test('a custom status line: the spinner row and the hooks\' turn say busy, dialo
   assert.deepEqual(agyClassify(pane('statusline-idle')), { status: 'idle' }, 'nothing recorded: the pane alone');
   assert.deepEqual(agyClassify(pane('statusline-idle'), idle), { status: 'idle', rawStatus: 'idle' });
   assert.deepEqual(agyClassify(pane('statusline-idle'), working), { status: 'working', rawStatus: 'working' }, 'a model call the hooks just recorded');
-  // An Esc or a declined prompt ends a turn without Stop, leaving 'working' recorded.
-  assert.deepEqual(agyClassify(pane('statusline-interrupted'), stale), { status: 'idle', rawStatus: 'working' });
   // The spinner row above the prompt box says a turn runs, recorded or not.
   for (const name of ['statusline-working', 'statusline-reply']) {
     assert.deepEqual(agyClassify(pane(name)), { status: 'working' }, name);
@@ -491,11 +489,65 @@ test('a custom status line: the spinner row and the hooks\' turn say busy, dialo
     assert.equal(agyClassify(pane(name), idle).status, 'working', name);
     assert.equal(agy.terminal.composerIsEmpty(pane(name)), false, name);
   }
-  assert.deepEqual(agyClassify(pane('statusline-permission'), working), { status: 'needs-you', waitingFor: 'Requesting permission', rawStatus: 'working' });
   assert.deepEqual(agyClassify(pane('statusline-permission')), { status: 'needs-you', waitingFor: 'Requesting permission' });
   for (const name of ['statusline-idle', 'statusline-working', 'statusline-permission']) assert.equal(agyFooterModel(pane(name)), null, name);
   assert.equal(agy.terminal.composerIsEmpty(pane('statusline-idle')), true);
   assert.deepEqual(agy.terminal.classify(pane('statusline-idle'), { tailLines: 60, strictWorking: true }), { status: 'idle' }, 'a pane-only caller');
+});
+
+test('the recorded turn rides along as rawStatus only when it agrees with the answer', () => {
+  const now = 1_000_000;
+  const working = { turn: { state: 'working', at: now - 1000 }, now };
+  const stale = { turn: { state: 'working', at: now - TURN_GRACE_MS }, now };
+  const stop = { turn: { state: 'idle', at: now - 500, reason: 'NO_TOOL_CALL' }, now };
+  // The hooks decided (the test above has a Stop and a fresh model call), or
+  // the pane agrees with a running turn past the grace.
+  assert.deepEqual(agyClassify(pane('statusline-timer'), stale), { status: 'working', rawStatus: 'working' });
+  // A running turn whose pane reads idle is the pane's word alone (an Esc that
+  // ran no Stop, or a frame whose spinner row was missed): the board debounces it.
+  assert.deepEqual(agyClassify(pane('statusline-idle'), stale), { status: 'idle' });
+  assert.deepEqual(agyClassify(pane('statusline-interrupted'), stale), { status: 'idle' });
+  // So does anything else the pane decided against the turn.
+  assert.deepEqual(agyClassify(pane('statusline-timer'), stop), { status: 'working' });
+  assert.deepEqual(agyClassify(pane('statusline-permission'), working), { status: 'needs-you', waitingFor: 'Requesting permission' });
+});
+
+// Panes captured from agy 1.5.19 with the same status line, sampled every 0.3 s
+// through long turns: the spinner's text gets a timer once a step has run a
+// second (`⣾  Running command... 12s`), the thinking summary stands in for it,
+// a queued message or a Tip sits under it, and on a 34-column pane agy clips the
+// Tip. `statusline-wrapped-tip` was taken the instant tmux narrowed a pane to 40
+// columns, before agy redrew it: tmux wrapped the Tip onto a second row (and
+// split each rule into several, put back to one there).
+const SPINNING = ['statusline-timer', 'statusline-thinking-tip', 'statusline-queued', 'statusline-narrow', 'statusline-wrapped-tip'];
+
+test('the spinner row reads working with a timer, a queued message or a Tip, wrapped or not, under it', () => {
+  const now = 1_000_000;
+  const stale = { turn: { state: 'working', at: now - TURN_GRACE_MS }, now };
+  for (const name of SPINNING) {
+    assert.deepEqual(agyClassify(pane(name)), { status: 'working' }, name);
+    assert.deepEqual(agyClassify(pane(name), stale), { status: 'working', rawStatus: 'working' }, name);
+    assert.equal(agyFooterModel(pane(name)), null, name);
+  }
+});
+
+test('a spinner row needs only a braille frame and text', () => {
+  const row = '⣾  Running command... 12s';
+  const timer = pane('statusline-timer');
+  assert.ok(timer.includes(row));
+  for (const text of ['⣾  Running command', '⣾  Running command…', '⣾  Running command… 12s', '⠋ Thinking'])
+    assert.equal(agyClassify(timer.replace(row, text)).status, 'working', text);
+  // Reply text is indented, so a braille character opening one of its lines is not the spinner.
+  assert.equal(agyClassify(timer.replace(row, '  ⣾  Running command...')).status, 'idle');
+});
+
+test('the spinner is looked for in the last six rows above the prompt box, past a Tip and its wrap', () => {
+  const box = `${RULE}\n>\n${RULE}\nmy-status | 12:00:00\n`;
+  const above = (...rows) => `${rows.join('\n')}\n${box}`;
+  assert.equal(agyClassify(above('⣽  Working...', 'a', 'b', 'c', 'd', 'e')).status, 'working');
+  assert.equal(agyClassify(above('⣽  Working...', 'a', 'b', 'c', 'd', 'e', 'f')).status, 'idle', 'too far above the box');
+  assert.equal(agyClassify(above('x', '⣽  Working... 3s', '└ Tip: one', 'two', 'three', 'four', 'five')).status, 'working', 'a Tip wrapped over five rows');
+  assert.equal(agyClassify(above('⣽  Working...', '└ Tip: one', 'a', 'b', 'c', 'd', 'e', 'f')).status, 'idle', 'a Tip out of reach is no Tip');
 });
 
 test('agy\'s own footer saying it waits outranks a model call the hooks just recorded', () => {

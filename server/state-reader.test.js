@@ -981,9 +981,9 @@ test('buildGraph: an agy card takes working/idle from its recorded turn and need
     const graph = await buildGraph(mgr, async () => ({}), { runtimeResolver: () => ({}), discover, capture: async () => fixture(paneName) });
     return graph.sessions.find((s) => s.sessionId === card);
   };
-  const turn = (state) => {
+  const turn = (state, at = Date.now()) => {
     fs.mkdirSync(path.join(AGY_IDS_DIR, 'turns'), { recursive: true });
-    fs.writeFileSync(path.join(AGY_IDS_DIR, 'turns', `${card}.json`), JSON.stringify({ conversationId: conversation, state, at: Date.now() }));
+    fs.writeFileSync(path.join(AGY_IDS_DIR, 'turns', `${card}.json`), JSON.stringify({ conversationId: conversation, state, at }));
   };
   fs.mkdirSync(AGY_IDS_DIR, { recursive: true });
   fs.writeFileSync(path.join(AGY_IDS_DIR, `${card}.json`), JSON.stringify({ conversationId: conversation, at: Date.now() }));
@@ -996,6 +996,12 @@ test('buildGraph: an agy card takes working/idle from its recorded turn and need
   const asking = await statusOf('statusline-permission');
   assert.equal(asking.status, 'needs-you');
   assert.equal(asking.waitingFor, 'Requesting permission');
+  // Past the grace a running turn no longer outweighs an idle pane, and that
+  // idle is the pane's word alone: the board debounces it.
+  turn('working', Date.now() - 60_000);
+  const lapsed = await statusOf('statusline-idle');
+  assert.equal(lapsed.status, 'idle');
+  assert.equal(lapsed.rawStatus, null);
   turn('idle');
   const idle = await statusOf('statusline-idle');
   assert.equal(idle.status, 'idle');

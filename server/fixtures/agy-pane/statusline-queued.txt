@@ -1,0 +1,48 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.19
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)
+   ▄▀▀    ▀▀▄     ~/work/repo
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Do these in order. 1) Use run_command to run exactly: sleep 35 && echo slow-done 2) Without tools, reason carefully step by step to count how many primes are
+  below 3000, showing no work, then 3) use run_command to run exactly: sleep 20 && echo second-done 4) write a 500-word short story about a lighthouse keeper.
+
+○ Thought for 6.7s (Analyzing the Request Flow)
+● Ran (sleep 35 && echo slow-done) (ctrl+o to expand)
+
+  Running step 1 (sleep 35 && echo slow-done) in the background and waiting for it to finish before proceeding to step 2.
+
+○ Thought for 53.6s (Analyzing Prime Count)
+● Ran (sleep 20 && echo second-done) (ctrl+o to expand)
+
+  Step 1 finished (slow-done), step 2 is computed (430 primes below 3000), and step 3 (sleep 20 && echo second-done) is now running in the background.
+  Waiting for it to finish before writing the story.
+⣾  I'm aiming to keep the short story right around 500 words and am diligently drafting the lighthouse keeper's tale. I've composed the first two paragrap... 4s
+▸ After the story, also say the word banana. (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+my-status | 18:43:36
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
