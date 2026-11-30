@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createTelemetry } from './telemetry.js';
+import { SessionManager } from './session-manager.js';
+import { runDispatch } from './dispatch-runner.js';
+import { spawnWorkflowTool } from './mcp/tools/spawn-workflow.js';
 import {
   createCoreTelemetry, createTranscriptTail, coreCatalogue, ruleKind, lengthBucket, parseLabels,
   classifierPrompt, classifierStdin, repoOf, GAP_MS, DAILY_CAP,
@@ -18,12 +22,14 @@ const MODELS = new Set(['claude-opus-4-1', 'claude-haiku-4-5']);
 // The collector's allowlist for core events, field by field. A field added here without the collector knowing
 // it would get every batch carrying it refused, so the two move together.
 const COLLECTOR_FIELDS = {
-  'session.started': ['session', 'source', 'spawner', 'parent', 'agent', 'model', 'effort', 'runtime', 'worktree', 'repo'],
+  'session.started': ['session', 'source', 'spawner', 'parent', 'agent', 'model', 'effort', 'runtime', 'worktree', 'repo', 'workflow'],
   'session.interval': ['session', 'state', 'waitingReason', 'ms'],
   prompt: ['session', 'source', 'human', 'kind', 'classifier', 'length', 'images', 'pasted', 'afterAsk', 'gapMs'],
   'session.ended': ['session', 'end', 'lifeMs', 'workingMs', 'humanPrompts', 'machinePrompts', 'workKind', 'prMerged', 'usd'],
   daily: ['sessionsActive', 'peakWorking', 'jobsEnabled', 'os'],
 };
+// The version the collector takes each field list at; a bump without the collector listing it is refused too.
+const COLLECTOR_VERSIONS = { 'session.started': 2 };
 
 function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'aw-core-telemetry-'));
@@ -88,7 +94,7 @@ test('the core catalogue normalises and matches the collector allowlist field fo
   assert.equal(error, undefined);
   for (const [name, fields] of Object.entries(COLLECTOR_FIELDS)) {
     assert.deepEqual(Object.keys(catalogue[name].fields).sort(), [...fields].sort(), name);
-    assert.equal(catalogue[name].v, 1);
+    assert.equal(catalogue[name].v, COLLECTOR_VERSIONS[name] ?? 1, name);
   }
   assert.deepEqual(Object.keys(catalogue).sort(), [...Object.keys(COLLECTOR_FIELDS), 'interrupt', 'deprecated'].sort());
   assert.ok(!JSON.stringify(cat).includes('team'));
@@ -99,14 +105,14 @@ test('a board dispatch sends core.session.started with the envelope, a PortSwigg
   await core.sessionStarted({ sessionId: 'card-1', entry: entry({ createdAt: clock.t, worktree: { repoRoot: '/repo' } }), source: 'board' });
   const [ev] = await sent();
   assert.equal(ev.type, 'core.session.started');
-  assert.equal(ev.v, 1);
+  assert.equal(ev.v, 2);
   assert.match(ev.install, /^[0-9a-f-]{36}$/);
   assert.equal(ev.awVersion, '0.1.0');
   assert.equal(ev.emitterVersion, '0.1.0');
   assert.match(ev.session, /^[0-9a-f]{16}$/);
   assert.deepEqual(
-    { source: ev.source, spawner: ev.spawner, parent: ev.parent, agent: ev.agent, model: ev.model, effort: ev.effort, runtime: ev.runtime, worktree: ev.worktree, repo: ev.repo },
-    { source: 'board', spawner: null, parent: null, agent: 'claude', model: 'claude-opus-4-1', effort: 'high', runtime: 'local', worktree: true, repo: 'portswigger/agent-wrangler' },
+    { source: ev.source, spawner: ev.spawner, parent: ev.parent, agent: ev.agent, model: ev.model, effort: ev.effort, runtime: ev.runtime, worktree: ev.worktree, repo: ev.repo, workflow: ev.workflow },
+    { source: 'board', spawner: null, parent: null, agent: 'claude', model: 'claude-opus-4-1', effort: 'high', runtime: 'local', worktree: true, repo: 'portswigger/agent-wrangler', workflow: false },
   );
   assert.equal('team' in ev, false);
   assert.ok(!JSON.stringify(ev).includes('dark mode'));
@@ -134,6 +140,76 @@ test('an extension spawn names an allowed spawner, any other extension goes as o
   assert.equal(c.model, 'other');
   assert.equal(c.effort, 'default');
   assert.equal(c.runtime, 'devcontainer');
+});
+
+// A real SessionManager wired to core as index.js wires it, launching nothing:
+// what each launch path hands core is what the board sends.
+function launcher(core) {
+  const sm = new SessionManager();
+  sm.map.clear();
+  sm._newSession = async () => {};
+  sm._save = () => {};
+  sm.refreshAlive = async () => {};
+  const started = [];
+  sm._onLaunched = (launch) => { const p = core.sessionStarted(launch); started.push(p); return p; };
+  return { sm, settled: () => Promise.all(started) };
+}
+
+// A Workflow run forces a worktree, so its cwd must be a real repo.
+function gitRepo() {
+  const repo = path.join(fs.realpathSync(tmpDir()), 'proj');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, 'f.txt'), 'x');
+  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'i');
+  return repo;
+}
+
+test('a spawn_workflow launch is sent as source agent with workflow true', async () => {
+  const { core, sent, telemetry } = setup();
+  const { sm, settled } = launcher(core);
+  const deps = {
+    sessionManager: sm,
+    dispatch: (opts) => sm.dispatch(opts),
+    taskStore: { taskFor: () => null, assign: () => false },
+    rebuild: async () => {},
+  };
+  const out = await spawnWorkflowTool.handler({ deps, caller: 'ORCH' }, { issue: 'ENT-42', cwd: gitRepo(), wait: false });
+  assert.notEqual(out.isError, true, out.content?.[0]?.text);
+  await settled();
+  const [ev] = await sent();
+  assert.equal(ev.type, 'core.session.started');
+  assert.equal(ev.v, 2);
+  assert.equal(ev.source, 'agent');
+  assert.equal(ev.parent, telemetry.ref('session', 'ORCH'));
+  assert.equal(ev.worktree, true);
+  assert.equal(ev.workflow, true);
+});
+
+test('a plain board launch is sent as source board with workflow false', async () => {
+  const { core, sent } = setup();
+  const { sm, settled } = launcher(core);
+  await runDispatch({ cwd: os.tmpdir(), intent: 'add a dark mode toggle' }, { sessionManager: sm, taskStore: { assign() {} } });
+  await settled();
+  const [ev] = await sent();
+  assert.equal(ev.type, 'core.session.started');
+  assert.equal(ev.v, 2);
+  assert.equal(ev.source, 'board');
+  assert.equal(ev.workflow, false);
+});
+
+test('a Workflow run from the dialog or a schedule is sent with workflow true beside its source', async () => {
+  const { core, sent } = setup();
+  const { sm, settled } = launcher(core);
+  const taskStore = { assign() {} };
+  await runDispatch({ cwd: gitRepo(), intent: 'ENT-1', workflow: true }, { sessionManager: sm, taskStore });
+  await runDispatch({ cwd: gitRepo(), intent: 'ENT-2', workflow: true }, { sessionManager: sm, taskStore, launchSource: 'schedule', scheduledBy: 'EDITOR' });
+  await runDispatch({ cwd: os.tmpdir(), intent: 'tidy up' }, { sessionManager: sm, taskStore, launchSource: 'schedule', scheduledBy: 'EDITOR' });
+  await settled();
+  const evs = await sent();
+  assert.deepEqual(evs.map((e) => [e.source, e.workflow]), [['workflow', true], ['schedule', true], ['schedule', false]]);
 });
 
 test('a model alias picked at launch is sent as the full id it runs', async () => {

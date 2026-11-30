@@ -66,7 +66,7 @@ export function coreCatalogue({ spawners = [], builtins = [] } = {}) {
       extension: { enum: [...own, 'installed', 'unknown'] },
       extensionRef: { type: 'ref', nullable: true },
     } },
-    'session.started': { v: 1, fields: {
+    'session.started': { v: 2, fields: {
       session: 'ref',
       source: { enum: START_SOURCES },
       spawner: { enum: [...ids, 'other'], nullable: true },
@@ -77,6 +77,7 @@ export function coreCatalogue({ spawners = [], builtins = [] } = {}) {
       runtime: { enum: ['local', 'devcontainer', 'extension'] },
       worktree: 'bool',
       repo: { repo: true },
+      workflow: 'bool',
     } },
     'session.interval': { v: 1, fields: {
       session: 'ref',
@@ -455,6 +456,9 @@ export function createCoreTelemetry({
       runtime: !entry.runtime || entry.runtime === 'local' ? 'local' : entry.runtime === 'devcontainer' ? 'devcontainer' : 'extension',
       worktree: Boolean(entry.worktree),
       repo: repoRaw === null ? 'none' : telemetry.repo(repoRaw || 'unknown'),
+      // A Workflow run however it was launched: `source` says so only for the
+      // dialog's Workflow mode, not for spawn_workflow or a schedule.
+      workflow: Boolean(entry.workflow),
     });
     save();
   }
