@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { AGY_BACKGROUND_RE, AGY_TOOL_PREFIX, TURN_STALE_MS, agy, agyClassify, agyComposer, agyFooterModel, agyInstructions, agyLaunchSecretEnv, agyModeArgs, agyModelArgs, agySessionSettings } from './agy.js';
+import { AGY_BACKGROUND_RE, AGY_TOOL_PREFIX, TURN_STALE_MS, agy, agyClassify, agyComposer, agyFooterModel, agyInstructions, agyLaunchSecretEnv, agyModeArgs, agyModelArgs, agySessionSettings, agyTermsNotice, AGY_TERMS_NOTICE } from './agy.js';
 import { collectLaunchContext } from '../launch-context.js';
 import { runtimeFor } from '../runtimes/index.js';
 import { adapterFor, effortError, launchTargetError, modelPillFor, providerMetadata, supportsRemoteControl } from './index.js';
@@ -100,6 +100,35 @@ test('session settings keep the user\'s own trust and permission entries', () =>
   assert.deepEqual(s.trustedWorkspaces, ['/a', '/b']);
   assert.deepEqual(s.permissions.deny, ['command(rm)']);
   assert.equal(s.permissions.allow[0], 'command(git status)');
+});
+
+test("Google's terms notice shows unless agy is on a Gemini API key", () => {
+  assert.equal(agyTermsNotice({ modelProvider: 'gemini' }), null);
+  for (const user of [{}, { modelProvider: 'vertex' }, { modelProvider: 'Gemini' }, { modelProvider: 7 }]) {
+    assert.equal(agyTermsNotice(user), AGY_TERMS_NOTICE, JSON.stringify(user));
+  }
+  assert.match(AGY_TERMS_NOTICE.text, /personal Google account, Google AI Pro or Ultra/);
+  assert.match(AGY_TERMS_NOTICE.text, /Gemini API key, Vertex AI or Gemini Enterprise/);
+  assert.deepEqual(AGY_TERMS_NOTICE.links.map((l) => l.url), ['https://antigravity.google/terms', 'https://antigravity.google/docs/faq']);
+});
+
+test("the dispatch notice follows agy's settings file, and a missing or broken one counts as a sign-in", () => {
+  const file = path.join(AGY_DIR, 'settings.json');
+  const saved = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  fs.mkdirSync(AGY_DIR, { recursive: true });
+  try {
+    fs.rmSync(file, { force: true });
+    assert.equal(agy.dispatchNotice(), AGY_TERMS_NOTICE);
+    fs.writeFileSync(file, '{not json');
+    assert.equal(agy.dispatchNotice(), AGY_TERMS_NOTICE);
+    fs.writeFileSync(file, JSON.stringify({ model: 'Gemini 4 Neon (High)' }));
+    assert.equal(agy.dispatchNotice(), AGY_TERMS_NOTICE);
+    fs.writeFileSync(file, JSON.stringify({ modelProvider: 'gemini' }));
+    assert.equal(agy.dispatchNotice(), null);
+  } finally {
+    if (saved) fs.writeFileSync(file, saved);
+    else fs.rmSync(file, { force: true });
+  }
 });
 
 test('permission modes and models map to agy flags', () => {
