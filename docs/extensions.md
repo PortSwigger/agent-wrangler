@@ -3051,6 +3051,7 @@ transcript on the machine, typed there, and dropped.
 | `runtime` | `local`, `devcontainer`, or `extension` for an extension's runtime |
 | `worktree` | launched in a worktree |
 | `repo` | the worktree's or directory's origin as `owner/name` when the owner starts with `portswigger`; `other` for any other repo; `none` outside a git checkout |
+| `workflow` | a Workflow run (issue to PR), however it was launched: the dialog's workflow mode, `spawn_workflow` or a schedule. Since `v` 2 |
 
 **`core.session.interval`**, when a working or needs-you stretch ends (it began at `ts − ms`):
 

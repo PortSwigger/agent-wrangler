@@ -522,7 +522,7 @@ its owner starts with `portswigger`; any other repo is `other`.
 
 | Event | Sent when | Fields |
 | --- | --- | --- |
-| `core.session.started` | a card is dispatched, spawned or forked | `session`, `source`, `spawner`, `parent`, `agent`, `model`, `effort`, `runtime`, `worktree`, `repo` |
+| `core.session.started` | a card is dispatched, spawned or forked | `session`, `source`, `spawner`, `parent`, `agent`, `model`, `effort`, `runtime`, `worktree`, `repo`, `workflow` |
 | `core.session.interval` | a working or needs-you stretch ends | `session`, `state`, `waitingReason`, `ms` |
 | `core.prompt` | a prompt reaches an agent | `session`, `source`, `human`, `kind`, `classifier`, `length`, `images`, `pasted`, `afterAsk`, `gapMs` |
 | `core.interrupt` | you stop an agent mid-turn | `session`, `duringTool`, `workedMs` |
