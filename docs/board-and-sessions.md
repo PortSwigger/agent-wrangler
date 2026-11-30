@@ -110,7 +110,27 @@ resumed, forked or adopted; start an agy session to carry the work on.
 ### agy sessions
 
 When Google's `agy` command (Antigravity CLI 1.5.13 or later) is on your `PATH`, **agy** joins the agent
-picker. The board's sessions use agy's own sign-in and your `modelProvider` setting as they are. With
+picker. The board's sessions use agy's own sign-in and your `modelProvider` setting as they are.
+
+> [!WARNING]
+> **Check your Google plan before you use agy here.** Google's
+> [Antigravity terms](https://antigravity.google/terms) (Additional Terms, item 6) make using third-party
+> software to access Antigravity a breach that can get your Antigravity and Gemini CLI accounts suspended
+> or terminated, and the [Antigravity FAQ](https://antigravity.google/docs/faq) says wrapping agy inside
+> third-party coding agents or applications is not supported under consumer plans. So on a personal
+> Google account, or a Google AI Pro or Ultra sign-in, Agent Wrangler must not drive agy. Use one of these
+> instead, which business terms cover:
+>
+> - a Gemini API key: `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`, with
+>   `GEMINI_API_KEY` set (below);
+> - Vertex AI on a Google Cloud project;
+> - a Workspace account on Gemini Enterprise.
+>
+> The new-session dialog says this under **Selected model** whenever agy is picked and its settings have
+> no `"modelProvider": "gemini"`. It cannot tell a Gemini Enterprise sign-in from a consumer one, so it
+> warns rather than blocks, and says nothing once agy is on an API key.
+
+With
 `"modelProvider": "gemini"` agy needs `GEMINI_API_KEY` in its environment. A `GEMINI_API_KEY` in the
 environment the board runs in (for the background service, its launchd or systemd unit) is used as it is.
 Without one, on macOS the board reads the key Gemini CLI saved in the Keychain (`gemini-cli-api-key`) and

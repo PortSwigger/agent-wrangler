@@ -9,6 +9,14 @@ your control. Codex is offered as an agent automatically when the `codex` binary
 Google's Antigravity CLI when `agy` is (see [agy sessions](docs/board-and-sessions.md#agy-sessions));
 otherwise it behaves exactly as a Claude-only board.
 
+> [!WARNING]
+> Google's [Antigravity terms](https://antigravity.google/terms) and [FAQ](https://antigravity.google/docs/faq)
+> don't allow a third-party app such as Agent Wrangler to drive `agy` on a personal Google account or a
+> Google AI Pro or Ultra sign-in, and doing so can get the account suspended. Use agy here only with a
+> Gemini API key (`"modelProvider": "gemini"`), Vertex AI or Gemini Enterprise; see
+> [agy sessions](docs/board-and-sessions.md#agy-sessions). The new-session dialog warns when agy is not on
+> an API key.
+
 ## Highlights
 
 - **One board for every session** — dispatch, monitor, and jump into any Claude Code or Codex

@@ -1379,10 +1379,11 @@ function broadcastStylesIfChanged() {
 
 // The dispatch dialog's agent/model/effort lists — sent on connect, and again to
 // every board whenever a model or price catalog refresh, or a settings file that
-// decides a model's Auto effort (`autoEffort`), changes them.
+// decides a model's Auto effort (`autoEffort`) or an agent's `notice`, changes
+// them.
 async function dispatchAgents() {
   const list = await availableAgents();
-  return list.map((a) => ({ ...providerMetadata(a), models: dispatchModels(a), efforts: a.efforts || [] }));
+  return list.map((a) => ({ ...providerMetadata(a), models: dispatchModels(a), efforts: a.efforts || [], notice: a.dispatchNotice?.() || null }));
 }
 
 async function agentsMessage() {
