@@ -669,7 +669,11 @@ import semver from 'semver';
 // `headlessTools`) and `operations:run` (host.operations.run/accepting). An
 // older server quarantines the unknown capabilities and ignores `toolPolicy`,
 // so a manifest relying on any of them declares `^2.4.0`.
-export const HOST_API_VERSION = '2.4.0';
+// 2.5.0 adds, client side only, `api.updateStatus.core()` / `.core.onChange` (is
+// Agent Wrangler itself out of date) and `api.updateStatus.openSettings(tab)`
+// (Settings on Updates or Extensions). Board halves feature-detect them or
+// declare `^2.5.0`.
+export const HOST_API_VERSION = '2.5.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';

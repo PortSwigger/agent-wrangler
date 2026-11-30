@@ -514,6 +514,9 @@ const extApi = {
   setEarlyAdopter: setEarlyAdopterAcked,
   // Backs `api.updateStatus()`; slots binds the id.
   updateStatusFor: (extId) => extUpdateStatusFor(extId, { mode: autoUpdate, background: extBgUpdates, checkAll: extUpdateStatuses, checkAllAt: extUpdatesCheckedAt }),
+  // Back `api.updateStatus.core()` and `api.updateStatus.openSettings(tab)`.
+  coreUpdateAvailable: () => coreUpdateAvailable(),
+  openSettingsTab: (tab) => openSettings(tab),
   // Backs `api.agents()`; slots hands each caller a deep copy.
   agents: () => availableAgents,
   modelFront: MODEL_FRONT,
@@ -7424,10 +7427,15 @@ function syncExtTabCount() {
   badge.title = `${n} out of date`;
 }
 
+// Agent Wrangler's own half of the Settings dot: an update to install, or an
+// upgrade waiting on a restart. Extensions read it as api.updateStatus.core().
+const coreUpdateAvailable = () => updateAvailable(updateStatus) || Boolean(installDrift);
+
 const remountUpdatePanel = () => {
-  document.getElementById('settings-btn')?.classList.toggle('has-update', updateAvailable(updateStatus) || Boolean(installDrift) || outdatedExtCount() > 0);
+  document.getElementById('settings-btn')?.classList.toggle('has-update', coreUpdateAvailable() || outdatedExtCount() > 0);
   syncExtTabCount();
   if (updatePanelHost?.isConnected) mountUpdatePanel(updatePanelHost);
+  slots.updateStatusChanged();
 };
 
 const UPDATE_TOASTED_KEY = 'aw-update-toasted';

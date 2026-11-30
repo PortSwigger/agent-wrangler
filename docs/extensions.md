@@ -1949,6 +1949,21 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   kept. An extension that still loads on older boards checks
   `typeof api.updateStatus === 'function'` and shows nothing without it;
   otherwise it declares `^1.64.0`.
+- **`api.updateStatus.core()`** (2.5.0) returns `{ available }`: whether Agent
+  Wrangler itself is out of date, either an update waiting to install or an
+  upgrade waiting on a restart. It is the core half of the Settings button's
+  update dot (the other half is outdated extensions), so the two always agree.
+  **`api.updateStatus.core.onChange(fn)`** calls `fn` with a fresh `{ available }`
+  whenever it changes and returns the unsubscribe function; like
+  `updateStatus.onChange`, subscriptions die with the extension and a throwing
+  listener is reported and kept.
+  **`api.updateStatus.openSettings(tab)`** (2.5.0) opens Settings on the tab that
+  installs an update: `'updates'` for Agent Wrangler, `'extensions'` for an
+  extension. It returns `true` when it opened and `false` (reporting the
+  mistake) for any other tab. An extension that still loads on older boards
+  checks `typeof api.updateStatus?.openSettings === 'function'` (or
+  `api.updateStatus?.core`) and keeps its old behaviour without it; otherwise it
+  declares `^2.5.0`.
 - **`api.targets`** (1.65.0, `public/board-targets.js`) is what the board can
   press right now, so an extension can drive it by something other than a
   pointer (voice, a switch). **`list()`** returns

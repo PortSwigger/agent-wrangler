@@ -13,10 +13,10 @@ import { REPO_ROOT, browserTestSkipReason, findChrome, waitFor, startInstance, o
 const FIXTURE = join(REPO_ROOT, 'server', 'fixtures', 'ext-api-probe');
 
 const MEMBERS = [
-  'act', 'agents', 'cards', 'claimDrag', 'decks', 'dispatch', 'dispatchFields', 'earlyAdopter', 'earlyAdopterFor',
+  'act', 'agents', 'cards', 'claimDrag', 'coreUpdateAvailable', 'decks', 'dispatch', 'dispatchFields', 'earlyAdopter', 'earlyAdopterFor',
   'files', 'front', 'images', 'keys', 'markdownPreview', 'minimiseTask', 'modelFront', 'mountSession',
   'notify', 'onConnect', 'onMessage', 'onState', 'onThemeChange', 'openDiff', 'openDispatch',
-  'openDispatchAcked', 'openFile', 'openSession', 'openTask', 'rail', 'refreshInputGates',
+  'openDispatchAcked', 'openFile', 'openSession', 'openSettingsTab', 'openTask', 'rail', 'refreshInputGates',
   'renderSampleCard', 'requestBoardRender', 'requestPanelRender', 'runtimes', 'selectedSessionId', 'send',
   'sessionPanel', 'setEarlyAdopter', 'setExtSetting', 'setMinimisedTasks', 'settings', 'settingsFor',
   'stageImage', 'state', 'storage', 'styles', 'submitDispatchFromExt', 'targets', 'themeButtonHtml', 'toast',
