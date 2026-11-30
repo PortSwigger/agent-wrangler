@@ -1411,6 +1411,50 @@ test('updateStatus.onChange hears only its own changes, deduped, until unsubscri
   assert.match(h.errors.at(-1), /updateStatus\.onChange needs a function/);
 });
 
+test('updateStatus.core() reads Agent Wrangler\'s own update, and core.onChange hears it deduped', () => {
+  const h = harness();
+  let available = false;
+  const base = { coreUpdateAvailable: () => available };
+  const a = h.slots.forExtension('a', base).api;
+  const b = h.slots.forExtension('b', base).api;
+  assert.deepEqual(a.updateStatus.core(), { available: false });
+  assert.deepEqual(h.slots.forExtension('c', {}).api.updateStatus.core(), { available: false }, 'an older base api reads as not available');
+  const seenA = [];
+  const seenB = [];
+  const offA = a.updateStatus.core.onChange((v) => { seenA.push(v); throw new Error('listener bug'); });
+  b.updateStatus.core.onChange((v) => seenB.push(v));
+  assert.equal(h.slots.updateStatusChanged(), 0, 'nothing moved');
+  available = true;
+  assert.equal(h.slots.updateStatusChanged(), 2, 'every subscribed extension hears it');
+  assert.deepEqual(seenA, [{ available: true }]);
+  assert.deepEqual(seenB, [{ available: true }]);
+  assert.match(h.errors.at(-1), /updateStatus\.core\.onChange listener failed/);
+  assert.equal(h.slots.updateStatusChanged(), 0, 'unchanged is not re-sent');
+  offA();
+  available = false;
+  assert.equal(h.slots.updateStatusChanged(), 1);
+  assert.deepEqual(seenB.at(-1), { available: false });
+  h.slots.removeExtension('b');
+  available = true;
+  assert.equal(h.slots.updateStatusChanged(), 0, 'subscriptions die with the extension');
+  assert.doesNotThrow(() => a.updateStatus.core.onChange('nope'));
+  assert.match(h.errors.at(-1), /updateStatus\.core\.onChange needs a function/);
+});
+
+test('updateStatus.openSettings opens only the Updates or Extensions tab', () => {
+  const h = harness();
+  const opened = [];
+  const a = h.slots.forExtension('a', { openSettingsTab: (tab) => opened.push(tab) }).api;
+  assert.equal(a.updateStatus.openSettings('updates'), true);
+  assert.equal(a.updateStatus.openSettings('extensions'), true);
+  assert.deepEqual(opened, ['updates', 'extensions']);
+  assert.equal(a.updateStatus.openSettings('general'), false);
+  assert.equal(a.updateStatus.openSettings(), false);
+  assert.deepEqual(opened, ['updates', 'extensions'], 'another tab opens nothing');
+  assert.match(h.errors.at(-1), /updateStatus\.openSettings takes 'updates' or 'extensions'/);
+  assert.equal(h.slots.forExtension('b', {}).api.updateStatus.openSettings('updates'), false, 'an older base api opens nothing');
+});
+
 // ── registrar.api (1.14.0) ──────────────────────────────────────────────────
 test('registrar.api is the contribution api, gated, and cleaned up by removeExtension', () => {
   let chipsChanged = 0;

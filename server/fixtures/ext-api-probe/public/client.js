@@ -93,7 +93,12 @@ function probes(api) {
       return check(api.settings().probe === 'set by the probe', 'set round trip');
     },
     agents: () => check(Array.isArray(api.agents()) && isFn(api.agents.onChange(() => {})), `${api.agents().length} agents`),
-    updateStatus: () => check(isFn(api.updateStatus.onChange(() => {})), JSON.stringify(api.updateStatus())),
+    updateStatus: () => {
+      check(isFn(api.updateStatus.onChange(() => {})) && isFn(api.updateStatus.core.onChange(() => {})), 'onChange, core.onChange');
+      check(typeof api.updateStatus.core().available === 'boolean', 'core');
+      check(isFn(api.updateStatus.openSettings), 'openSettings');
+      return JSON.stringify(api.updateStatus());
+    },
     targets: () => {
       const list = api.targets.list();
       api.targets.badges({});
@@ -156,6 +161,8 @@ function probes(api) {
     earlyAdopterFor: () => check(api.earlyAdopterFor('ext-api-probe')?.branch === 'next', 'facts'),
     setEarlyAdopter: backs(api, 'setEarlyAdopter', 'earlyAdopter.set'),
     updateStatusFor: backs(api, 'updateStatusFor', 'updateStatus'),
+    coreUpdateAvailable: backs(api, 'coreUpdateAvailable', 'updateStatus.core'),
+    openSettingsTab: backs(api, 'openSettingsTab', 'updateStatus.openSettings'),
     renderSampleCard: backs(api, 'renderSampleCard', 'cards.renderSample'),
     openDispatchAcked: backs(api, 'openDispatchAcked', 'openDispatch'),
     submitDispatchFromExt: backs(api, 'submitDispatchFromExt', 'dispatch.submit'),

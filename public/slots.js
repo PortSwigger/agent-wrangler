@@ -206,6 +206,9 @@ export function createSlots({ document, storage, onError = (...a) => console.err
   // extId -> { set: Set<fn>, read, last }: api.updateStatus.onChange subscribers,
   // fed by updateStatusChanged(); `last` is the JSON they last heard.
   const updateStatusListeners = new Map();
+  // extId -> { set: Set<fn>, read, last }: api.updateStatus.core.onChange subscribers,
+  // also fed by updateStatusChanged().
+  const coreUpdateListeners = new Map();
   // extId -> Set<unsubscribe>: api.targets.onChange and api.front.onChange
   // subscriptions, dropped with the extension.
   const boardUnsubs = new Map();
@@ -1102,6 +1105,9 @@ export function createSlots({ document, storage, onError = (...a) => console.err
       const s = baseApi.updateStatusFor?.(extId);
       return isPlainObject(s) ? { ...s } : null;
     };
+    // Agent Wrangler's own update (2.5.0): `{ available }`, what lights the core
+    // half of the Settings button's dot (app.js coreUpdateAvailable).
+    const core = () => ({ available: Boolean(baseApi.coreUpdateAvailable?.()) });
     return Object.assign(read, {
       onChange: (fn) => {
         if (typeof fn !== 'function') {
@@ -1112,6 +1118,29 @@ export function createSlots({ document, storage, onError = (...a) => console.err
         const { set } = updateStatusListeners.get(extId);
         set.add(fn);
         return () => { set.delete(fn); };
+      },
+      core: Object.assign(core, {
+        onChange: (fn) => {
+          if (typeof fn !== 'function') {
+            onError(`[ext:${extId}] updateStatus.core.onChange needs a function`);
+            return () => {};
+          }
+          if (!coreUpdateListeners.has(extId)) coreUpdateListeners.set(extId, { set: new Set(), read: core, last: JSON.stringify(core()) });
+          const { set } = coreUpdateListeners.get(extId);
+          set.add(fn);
+          return () => { set.delete(fn); };
+        },
+      }),
+      // Opens Settings on the tab that installs an update (2.5.0): 'updates' for
+      // Agent Wrangler itself, 'extensions' for an extension. True when it opened.
+      openSettings: (tab) => {
+        if (tab !== 'updates' && tab !== 'extensions') {
+          onError(`[ext:${extId}] updateStatus.openSettings takes 'updates' or 'extensions'`);
+          return false;
+        }
+        if (typeof baseApi.openSettingsTab !== 'function') return false;
+        baseApi.openSettingsTab(tab);
+        return true;
       },
     });
   }
@@ -1505,6 +1534,7 @@ export function createSlots({ document, storage, onError = (...a) => console.err
       themeListeners.delete(extId);
       earlyAdopterApis.delete(extId);
       updateStatusListeners.delete(extId);
+      coreUpdateListeners.delete(extId);
       stateListeners.delete(extId);
       deckListeners.delete(extId);
       deckCopies.delete(extId);
@@ -1584,6 +1614,16 @@ export function createSlots({ document, storage, onError = (...a) => console.err
         for (const fn of [...entry.set]) {
           called += 1;
           try { fn(now && { ...now }); } catch (err) { onError(`[ext:${extId}] updateStatus.onChange listener failed`, err); }
+        }
+      }
+      for (const [extId, entry] of coreUpdateListeners) {
+        const now = entry.read();
+        const key = JSON.stringify(now);
+        if (key === entry.last) continue;
+        entry.last = key;
+        for (const fn of [...entry.set]) {
+          called += 1;
+          try { fn({ ...now }); } catch (err) { onError(`[ext:${extId}] updateStatus.core.onChange listener failed`, err); }
         }
       }
       return called;
