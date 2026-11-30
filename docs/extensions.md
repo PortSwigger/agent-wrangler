@@ -3073,8 +3073,8 @@ transcript on the machine, typed there, and dropped.
 | `length` | characters: `xs` ≤20, `s` ≤200, `m` ≤1000, `l` ≤4000, `xl` beyond |
 | `images` | images attached, 0 to 8 |
 | `pasted` | it carried a pasted block |
-| `afterAsk` | the card was needs-you with `handback` or `permission` when it arrived, so the human was answering the agent |
-| `gapMs` | time since the agent's last working stretch ended, or `null` before its first |
+| `afterAsk` | the card was needs-you with `handback` or `permission` just before it arrived (looking past the working turn the prompt itself started), so the human was answering the agent |
+| `gapMs` | with `afterAsk`, time since that wait began; otherwise time since the agent's last working stretch ended, or `null` before its first |
 
 **`core.interrupt`**, when someone stops a working agent mid-turn: the chat view's Stop or an
 extension's `sessions.interrupt` while the card works, or a stop the transcript records (Claude's
