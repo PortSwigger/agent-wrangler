@@ -39,6 +39,9 @@ export const INTERVAL_MAX_MS = 24 * 60 * 60 * 1000;
 // No graph for this long (a sleeping laptop, a stopped server) closes every
 // open stretch at the last graph seen.
 export const GAP_MS = 2 * 60 * 1000;
+// How long before its transcript line the board may show the working flip a
+// prompt caused (measured at under a second for Claude).
+const PROMPT_FLIP_MS = 5_000;
 export const CLASSIFY_BATCH = 20;
 export const DAILY_CAP = 200;
 // Each prompt is cut to this before it goes to the classifier.
@@ -297,6 +300,7 @@ export function createCoreTelemetry({
   const history = new Map(); // card id -> [{ at, state, reason }], newest last
   const workEnds = new Map(); // card id -> end times of its recent working stretches
   const interruptedAt = new Map(); // card id -> when Agent Wrangler last sent it an interrupt
+  const lastPromptAt = new Map(); // card id -> when its last prompt arrived
   const pendingPrompts = []; // { sid, data, text }
   const pendingWork = []; // { sid, text }
   let lastSeen = null;
@@ -340,11 +344,17 @@ export function createCoreTelemetry({
     if (h.length > 8) h.shift();
     history.set(sid, h);
   }
-  // The state in force at `at`, as the graph last showed it before then.
-  function stateAt(sid, at) {
+  // The state a prompt arriving at `at` found the card in, as the graph showed
+  // it. The agent marks itself busy on submit and stamps the transcript line a
+  // moment later, so a working flip seen just before the prompt, with no
+  // earlier prompt since the state before it began, is the prompt's own.
+  function stateBefore(sid, at) {
     const h = history.get(sid) || [];
-    for (let i = h.length - 1; i >= 0; i -= 1) if (h[i].at <= at) return h[i];
-    return null;
+    let i = h.length - 1;
+    while (i >= 0 && h[i].at > at) i -= 1;
+    const prev = lastPromptAt.get(sid);
+    if (i > 0 && h[i].state === 'working' && at - h[i].at <= PROMPT_FLIP_MS && !(prev >= h[i - 1].at)) i -= 1;
+    return i >= 0 ? h[i] : null;
   }
 
   function close(sid, end) {
@@ -473,6 +483,7 @@ export function createCoreTelemetry({
     history.delete(sessionId);
     workEnds.delete(sessionId);
     interruptedAt.delete(sessionId);
+    lastPromptAt.delete(sessionId);
     tail?.forget?.(sessionId);
     for (let i = pendingWork.length - 1; i >= 0; i -= 1) if (pendingWork[i].sid === sessionId) pendingWork.splice(i, 1);
     save();
@@ -548,7 +559,8 @@ export function createCoreTelemetry({
     const led = takePrompt(text);
     const source = led?.source && PROMPT_SOURCES.includes(led.source) ? led.source : 'terminal';
     const human = HUMAN_SOURCES.has(source);
-    const st = stateAt(sid, at);
+    const st = stateBefore(sid, at);
+    lastPromptAt.set(sid, at);
     const afterAsk = st?.state === 'needs-you' && (st.reason === 'handback' || st.reason === 'permission');
     const data = {
       session: ref(sid),
@@ -560,7 +572,7 @@ export function createCoreTelemetry({
       images: Math.min(8, Math.max(0, Number(turn.images) || 0)),
       pasted: Boolean(led?.pasted),
       afterAsk,
-      gapMs: gapBefore(sid, r, at),
+      gapMs: afterAsk ? clampMs(at - st.at) : gapBefore(sid, r, at),
     };
     if (human) r.human += 1;
     else r.machine += 1;

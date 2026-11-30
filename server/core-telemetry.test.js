@@ -225,6 +225,73 @@ test('prompts: a composer send and a terminal line are human, mail is not, and t
   for (const p of prompts) assert.ok(!JSON.stringify(p).includes('dark mode') && !JSON.stringify(p).includes('push'));
 });
 
+test('a prompt typed while the card is needs-you (handback) is afterAsk, timed from the start of the wait, though the board saw its own working flip first', async () => {
+  const turns = new Map();
+  const { core, sent, clock } = setup({ turns });
+  const t0 = clock.t;
+  await core.sessionStarted({ sessionId: 's', entry: entry({ createdAt: t0 }), source: 'board' });
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  clock.t = t0 + 60_000;
+  core.observe([{ sessionId: 's', status: 'needs-you', waitingReason: null }]);
+  // The agent marks itself busy on submit and stamps the transcript line a
+  // moment later: a graph built in between shows the reply's turn first.
+  clock.t = t0 + 95_000;
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  turns.set('s', [
+    { kind: 'user', text: 'build it', ts: t0 + 1 },
+    { kind: 'user', text: 'the second one', ts: t0 + 95_400 },
+  ]);
+  await core.sweep();
+  const [, reply] = (await sent()).filter((e) => e.type === 'core.prompt');
+  assert.equal(reply.afterAsk, true);
+  assert.equal(reply.gapMs, 35_400);
+  assert.deepEqual([reply.kind, reply.classifier], ['answer', 'rule']);
+});
+
+test('a prompt typed while the agent is working stays afterAsk false, even one sent just after a reply started the turn', async () => {
+  const turns = new Map();
+  const { core, sent, clock } = setup({ turns });
+  const t0 = clock.t;
+  await core.sessionStarted({ sessionId: 's', entry: entry({ createdAt: t0 }), source: 'board' });
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  clock.t = t0 + 60_000;
+  core.observe([{ sessionId: 's', status: 'needs-you', waitingReason: 'permission' }]);
+  clock.t = t0 + 91_000;
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  clock.t = t0 + 150_000;
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  turns.set('s', [
+    { kind: 'user', text: 'build it', ts: t0 + 1 },
+    { kind: 'user', text: 'use the cached one', ts: t0 + 90_000 },
+    { kind: 'user', text: 'and keep the old flag', ts: t0 + 93_000 },
+    { kind: 'user', text: 'also cover the empty list', ts: t0 + 140_000 },
+  ]);
+  await core.sweep();
+  const prompts = (await sent()).filter((e) => e.type === 'core.prompt');
+  assert.deepEqual(prompts.map((p) => p.afterAsk), [false, true, false, false]);
+  assert.deepEqual(prompts.map((p) => p.gapMs), [null, 30_000, 33_000, 80_000]);
+});
+
+test('a wait the board first shows after a gap with no graph times its answer from when it showed, not from the last working stretch', async () => {
+  const turns = new Map();
+  const { core, sent, clock } = setup({ turns });
+  const t0 = clock.t;
+  await core.sessionStarted({ sessionId: 's', entry: entry({ createdAt: t0 }), source: 'board' });
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  clock.t = t0 + 50_000;
+  core.observe([{ sessionId: 's', status: 'working' }]);
+  clock.t = t0 + 50_000 + GAP_MS + 60_000;
+  const shown = clock.t;
+  core.observe([{ sessionId: 's', status: 'needs-you', waitingReason: null }]);
+  turns.set('s', [
+    { kind: 'user', text: 'build it', ts: t0 + 1 },
+    { kind: 'user', text: 'the second one', ts: shown + 20_000 },
+  ]);
+  await core.sweep();
+  const [, reply] = (await sent()).filter((e) => e.type === 'core.prompt');
+  assert.deepEqual([reply.afterAsk, reply.gapMs], [true, 20_000]);
+});
+
 test('prompts no rule types go to the classifier in one batch, billed to their card, and come back as labels only', async () => {
   const turns = new Map();
   const { core, sent, classifyCalls, clock } = setup({ turns, classify: () => ({ text: '1 extend\n2 delete-the-database\n' }) });
