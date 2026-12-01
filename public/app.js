@@ -104,7 +104,6 @@ import { keybindings } from './keybindings.js';
 import { registerCoreBindings } from './core-keybindings.js';
 import { createSessionEmbed } from './session-embed.js';
 import { minimizedSummary, shouldRestoreMinimized } from './dispatch-minimize.js';
-import { agentNoticeFor, renderAgentNotice } from './agent-notice.js';
 
 let currentView = 'grid';
 
@@ -911,8 +910,7 @@ function syncAutoCompactPresets() {
 }
 
 // The effort levels depend on the agent that owns the selected model (agent is
-// folded into the model optgroups), so this repopulates whenever the model changes,
-// and redraws that agent's notice (agy's Google terms) with them.
+// folded into the model optgroups), so this repopulates whenever the model changes.
 // A leading blank option means "pass nothing" → the agent's own default effort.
 function populateEffortSelect() {
   const eff = document.getElementById('m-effort');
@@ -921,7 +919,6 @@ function populateEffortSelect() {
   const prev = eff.value;
   const agentId = modelSel.options[modelSel.selectedIndex]?.dataset.agent ?? 'claude';
   const agent = availableAgents.find((a) => a.id === agentId);
-  renderAgentNotice(document.getElementById('m-agent-notice'), agentNoticeFor(availableAgents, agentId));
   const efforts = effortsOf(agent, agent?.models.find((m) => m.value === modelSel.value));
   eff.innerHTML = '';
   const def = document.createElement('option');
