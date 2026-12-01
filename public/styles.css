@@ -859,8 +859,6 @@ body.light #sn-when, body.light #m-sch-at, body.light #m-sch-time { color-scheme
 .worktree-msg.error { color: var(--danger-strong); font-weight: 500; }
 .worktree-msg.warn { color: var(--snooze-fg); font-weight: 500; }   /* will work, but reusing an existing branch/worktree — amber, not alarm-red */
 .worktree-msg.hidden { display: none; }
-.agent-notice { margin: 0 0 8px; line-height: 1.4; }   /* the picked agent's terms notice, under Selected model */
-.agent-notice a { color: inherit; text-decoration: underline; }
 .modal-card .combo { position: relative; }
 .modal-card .suggest {
   position: absolute; top: calc(100% + 2px); left: 0; right: 0; z-index: 30;

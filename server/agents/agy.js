@@ -128,29 +128,6 @@ function readUserSettings(agyDir = AGY_DIR) {
   }
 }
 
-// ---- Google's terms --------------------------------------------------------
-
-// Google's Antigravity terms forbid a third-party app driving agy on a consumer
-// sign-in (a personal Google account, Google AI Pro or Ultra). A Gemini API key,
-// Vertex AI and Gemini Enterprise fall under business terms. agy (1.5.19) knows
-// one `modelProvider`, "gemini" (an API key), and signs in with Google for any
-// other value or none. That sign-in may be a Workspace account on Gemini
-// Enterprise, which nothing local tells apart, so the board warns and never
-// blocks.
-const API_KEY_PROVIDERS = new Set(['gemini']);
-export const AGY_TERMS_NOTICE = Object.freeze({
-  text: "agy is set to sign in with Google. On a personal Google account, Google AI Pro or Ultra, Google's terms don't allow another app to drive agy, and the account can be suspended. A Gemini API key, Vertex AI or Gemini Enterprise is fine.",
-  links: Object.freeze([
-    Object.freeze({ label: 'Antigravity terms', url: 'https://antigravity.google/terms' }),
-    Object.freeze({ label: 'FAQ', url: 'https://antigravity.google/docs/faq' }),
-  ]),
-});
-
-// The notice for agy's current settings, or null on an API key.
-export function agyTermsNotice(user = readUserSettings()) {
-  return API_KEY_PROVIDERS.has(user.modelProvider) ? null : AGY_TERMS_NOTICE;
-}
-
 // The launch's `--settings` (this session only, never saved): the launch folder
 // trusted, and the board's always-on MCP tools allowed. Each list keeps the
 // user's own entries, since a session setting replaces the saved one.
@@ -500,8 +477,6 @@ export const agy = {
   headless: agyHeadless,
   // Secret variables for this agent's own launches only (launch-context.js).
   launchSecretEnv: () => agyLaunchSecretEnv(),
-  // What the dispatch dialog says under agy when it is picked.
-  dispatchNotice: () => agyTermsNotice(),
   history: {
     branches: false,
     directory: () => MIRROR_DIR,
