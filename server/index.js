@@ -429,6 +429,9 @@ const paneDeferral = createPaneDeferral({
 // The paths extensions have registered through `host.files` (`files:view`); the
 // viewer route below reads only from here.
 const extFiles = createExtFiles();
+// A no-op until the coalescer below exists, so an extension calling
+// host.rebuild() during boot activation is safe; boot rebuilds once after.
+let rebuild = () => Promise.resolve();
 const extWiring = {
   core: extCore,
   // `operations:run` admits extension work through the restart barrier, and
@@ -1515,7 +1518,7 @@ async function rebuildOnce() {
   return graph;
 }
 
-const rebuild = createRebuildCoalescer(() => backgroundWork('rebuild', rebuildOnce));
+rebuild = createRebuildCoalescer(() => backgroundWork('rebuild', rebuildOnce));
 let codeVersion = null;
 // codeVersion as a log shows it: a checkout's short commit, a package's whole
 // version (slicing "10.10.10" to seven characters would name another release).
