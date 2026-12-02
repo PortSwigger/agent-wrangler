@@ -13,6 +13,7 @@ import {
   subagentDividerHtml, CORE_CHIPS,
 } from './cards.js';
 import { SAMPLE_SESSION } from './sample-session.js';
+import { maxContextWindowFor } from '../server/agents/index.js';
 import { chip as jiraChip } from '../server/extensions/builtin/jira/public/index.js';
 
 // A render context matching app.js `cardCtx()`. Derived-status helpers are the real
@@ -156,8 +157,8 @@ test('tokenChipHtml: leads with its icon, input before output, only once expande
 });
 
 test('compactPillHtml: empty when there is nothing to show', () => {
-  assert.equal(compactPillHtml({}), '');
-  assert.equal(compactPillHtml({ autoCompactTokens: null, modelContextWindow: null }), '');
+  assert.equal(compactPillHtml({ agent: 'codex' }), '');
+  assert.equal(compactPillHtml({ agent: 'codex', autoCompactTokens: null, modelContextWindow: null }), '');
 });
 
 test('compactPillHtml: no text label — just the icon, a bare figure, and a tooltip carrying the meaning', () => {
@@ -168,9 +169,55 @@ test('compactPillHtml: no text label — just the icon, a bare figure, and a too
 });
 
 test('compactPillHtml: falls back to the model\'s own context window, prefixed "~" as inferred, tooltip says estimated', () => {
-  const html = compactPillHtml({ modelContextWindow: 200000 });
+  const html = compactPillHtml({ agent: 'codex', modelContextWindow: 200000 });
   assert.match(html, />~200k<\/span>/);
   assert.match(html, /Auto-compaction ceiling, estimated from the model&#39;s default context window/);
+});
+
+test('compactPillHtml: a Claude session with no threshold shows "auto", with the context window only in the tooltip', () => {
+  for (const agent of [undefined, 'claude']) {
+    const html = compactPillHtml({ agent, modelContextWindow: 1000000 });
+    assert.match(html, /<\/svg>auto<\/span>/);
+    assert.doesNotMatch(html, /~1m|>1m</);
+    assert.match(html, /title="[^"]*Claude Code decides[^"]*v2\.1\.334[^"]*Model context window: 1,000,000 tokens"/);
+  }
+});
+
+test('compactPillHtml: a Claude session with an unknown model window still shows "auto", tooltip says the window is unknown', () => {
+  for (const s of [{}, { agent: 'claude', modelContextWindow: null }, { agent: 'claude', autoCompactTokens: null, modelContextWindow: null }, { agent: 'claude', autoCompactTokens: 0, modelContextWindow: 0 }]) {
+    const html = compactPillHtml(s);
+    assert.match(html, /<\/svg>auto<\/span>/);
+    assert.match(html, /Model context window: unknown"/);
+  }
+});
+
+test('compactPillHtml: an adopted Sonnet session, whose 200k/1M window is ambiguous, still shows "auto"', () => {
+  const modelContextWindow = maxContextWindowFor('claude', 'claude-sonnet-4-6', null);
+  assert.equal(modelContextWindow, null);
+  assert.match(compactPillHtml({ agent: 'claude', modelContextWindow }), /<\/svg>auto<\/span>/);
+});
+
+test('compactPillHtml: a null or 0 Claude threshold counts as unset', () => {
+  for (const autoCompactTokens of [null, 0]) {
+    assert.match(compactPillHtml({ agent: 'claude', autoCompactTokens, modelContextWindow: 200000 }), /<\/svg>auto<\/span>/);
+  }
+});
+
+test('compactPillHtml: an explicit Claude threshold shows its number even with an unknown window', () => {
+  assert.match(compactPillHtml({ agent: 'claude', autoCompactTokens: 250000, modelContextWindow: null }), /<\/svg>250k<\/span>/);
+});
+
+test('compactPillHtml: an explicit Claude threshold still shows its number', () => {
+  const html = compactPillHtml({ agent: 'claude', autoCompactTokens: 250000, modelContextWindow: 1000000 });
+  assert.match(html, /<\/svg>250k<\/span>/);
+  assert.doesNotMatch(html, />auto</);
+});
+
+test('compactPillHtml: agents without their own default keep the "~" context-window estimate', () => {
+  for (const agent of ['codex', 'gemini']) {
+    assert.match(compactPillHtml({ agent, modelContextWindow: 272000 }), /<\/svg>~272k<\/span>/);
+  }
+  assert.equal(compactPillHtml({ agent: 'agy', modelContextWindow: null }), '');
 });
 
 test('compactPillHtml: an explicit threshold wins over the inferred model window', () => {
