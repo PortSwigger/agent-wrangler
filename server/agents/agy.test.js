@@ -813,8 +813,19 @@ test('GEMINI_API_KEY: a key already in the env wins and the Keychain is never re
 
 test('GEMINI_API_KEY: falls back to the Keychain on macOS only', async () => {
   const lookup = async () => ' from-keychain\n';
-  assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', lookup }), { GEMINI_API_KEY: 'from-keychain' });
-  assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'linux', lookup }), {});
+  const onPath = async () => true;
+  assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', lookup, onPath }), { GEMINI_API_KEY: 'from-keychain' });
+  assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'linux', lookup, onPath }), {});
+});
+
+test('GEMINI_API_KEY: no Keychain read when agy is not on PATH', async () => {
+  let looked = 0;
+  const lookup = async () => { looked++; return 'from-keychain'; };
+  const asked = [];
+  const onPath = async (name) => { asked.push(name); return false; };
+  assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', lookup, onPath }), {});
+  assert.deepEqual(asked, ['agy']);
+  assert.equal(looked, 0);
 });
 
 test('GEMINI_API_KEY: a failed or empty lookup is silent and adds nothing', async () => {
@@ -822,9 +833,9 @@ test('GEMINI_API_KEY: a failed or empty lookup is silent and adds nothing', asyn
   const orig = { error: console.error, warn: console.warn, log: console.log };
   console.error = console.warn = console.log = (...a) => logged.push(a);
   try {
-    assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', lookup: async () => { throw new Error('item not found'); } }), {});
-    assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', lookup: async () => undefined }), {});
-    assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', lookup: async () => '  ' }), {});
+    assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', onPath: async () => true, lookup: async () => { throw new Error('item not found'); } }), {});
+    assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', onPath: async () => true, lookup: async () => undefined }), {});
+    assert.deepEqual(await agyLaunchSecretEnv({ env: {}, platform: 'darwin', onPath: async () => true, lookup: async () => '  ' }), {});
   } finally {
     Object.assign(console, orig);
   }

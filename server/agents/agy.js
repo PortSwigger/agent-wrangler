@@ -14,6 +14,7 @@ import { createAgyChatScanner, extractAgyLine, mightCarryAgyChat, mightCarryAgyT
 import { activityInRangeAgy, agySources, analyzeAgy, listResumableAgy, scanDaily, scanMonth } from './agy-usage.js';
 import { readAgySettingsModel, resolveAgyAutoEffort } from './auto-effort.js';
 import { agyToolPolicyDeny, rulesForAgent } from '../tool-policy.js';
+import { commandOnPath } from './installed.js';
 
 // Google's Antigravity CLI (`agy`, verified against 1.5.13). Next to Gemini CLI:
 //   - agy picks its own conversation id; the board's SessionStart hook records
@@ -176,10 +177,12 @@ async function keychainGeminiApiKey() {
 }
 
 // `{ GEMINI_API_KEY }` from the Keychain, or {} when the env already has one,
-// off macOS, or when the lookup fails.
-export async function agyLaunchSecretEnv({ env = process.env, platform = process.platform, lookup = keychainGeminiApiKey } = {}) {
+// off macOS, when agy isn't on PATH (the read can raise a Keychain prompt), or
+// when the lookup fails.
+export async function agyLaunchSecretEnv({ env = process.env, platform = process.platform, lookup = keychainGeminiApiKey, onPath = commandOnPath } = {}) {
   if (env.GEMINI_API_KEY || platform !== 'darwin') return {};
   try {
+    if (!(await onPath('agy'))) return {};
     const key = await lookup();
     return typeof key === 'string' && key.trim() && !key.includes('\0') ? { GEMINI_API_KEY: key.trim() } : {};
   } catch {
