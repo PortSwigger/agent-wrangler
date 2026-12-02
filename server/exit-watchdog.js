@@ -31,7 +31,7 @@ setInterval(() => {
 }, 100);
 `;
 
-export function armExitWatchdog({ pid = process.pid, afterMs = 5000, spawnFn = spawn } = {}) {
+export function armExitWatchdog({ pid = process.pid, afterMs = 10000, spawnFn = spawn } = {}) {
   try {
     const child = spawnFn(process.execPath, ['-e', WATCHDOG, String(pid), String(afterMs)], {
       detached: true,

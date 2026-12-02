@@ -199,3 +199,9 @@ test('armExitWatchdog spawns a detached node watchdog with an empty env, and swa
   assert.equal(calls[1], 'unref');
   assert.equal(armExitWatchdog({ spawnFn: () => { throw new Error('EAGAIN'); } }), null);
 });
+
+test('the watchdog waits 10s by default before killing a stalled exit', () => {
+  let args;
+  armExitWatchdog({ pid: 99, spawnFn: (cmd, a) => { args = a.slice(2); return {}; } });
+  assert.deepEqual(args, ['99', '10000']);
+});
