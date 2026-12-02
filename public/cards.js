@@ -309,8 +309,8 @@ export function compactPillHtml(s) {
   const explicitMax = s.autoCompactTokens;
   const contextWindow = s.modelContextWindow;
   const agentDefault = providerMetadataFor(s.agent).presentation?.autoCompactDefault;
-  if (!explicitMax && agentDefault && contextWindow) {
-    const title = `${agentDefault.title}. Model context window: ${contextWindow.toLocaleString('en-US')} tokens`;
+  if (!explicitMax && agentDefault) {
+    const title = `${agentDefault.title}. Model context window: ${contextWindow ? `${contextWindow.toLocaleString('en-US')} tokens` : 'unknown'}`;
     return `<span class="card-tag" title="${esc(title)}">${COMPACT_ICON}${esc(agentDefault.label)}</span>`;
   }
   const maxTokens = explicitMax || contextWindow;
