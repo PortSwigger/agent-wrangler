@@ -1,15 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
-import { armExitWatchdog } from './exit-watchdog.js';
+import { spawn, execFileSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { setTimeout as delay } from 'node:timers/promises';
+import { armExitWatchdog, WATCHDOG } from './exit-watchdog.js';
 import { installShutdownLog } from './shutdown-log.js';
 
 const here = (file) => new URL(file, import.meta.url).href;
 
 const STALL = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, STALL_MS);';
 
-function runChild(body, { stallMs = 'Infinity' } = {}) {
+function runChild(body, { stallMs = 'Infinity', stderr: stderrFd = 'pipe' } = {}) {
   const code = `
     import fs from 'node:fs';
     import { armExitWatchdog } from ${JSON.stringify(here('./exit-watchdog.js'))};
@@ -19,11 +24,11 @@ function runChild(body, { stallMs = 'Infinity' } = {}) {
     const stall = () => { ${STALL} };
     ${body}
   `;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', stderrFd] });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (s) => { stdout += s; });
-  child.stderr.on('data', (s) => { stderr += s; });
+  child.stderr?.on('data', (s) => { stderr += s; });
   const startedAt = Date.now();
   const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr, ms: Date.now() - startedAt })));
   return { child, closed };
@@ -69,6 +74,71 @@ test('a SIGTERM stop whose process.exit() stalls is SIGKILLed too', { timeout: 1
   assert.equal(result.signal, 'SIGKILL');
   assert.match(result.stderr, /shutting down \(signal SIGTERM\)/);
   assert.match(result.stderr, /exit stalled .* SIGKILL/);
+});
+
+test('a stderr sink that blocks cannot hold up the kill', { timeout: 10000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-exit-watchdog-'));
+  const fifo = path.join(dir, 'stderr');
+  execFileSync('mkfifo', [fifo]);
+  const reader = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  const filler = fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+  try { for (;;) fs.writeSync(filler, Buffer.alloc(4096)); } catch (err) { if (err.code !== 'EAGAIN') throw err; }
+  fs.closeSync(filler);
+  const writer = fs.openSync(fifo, fs.constants.O_WRONLY);
+  const { child } = runChild(`
+    installShutdownLog({
+      onLine: () => {},
+      exitWatchdog: (pid) => fs.writeSync(1, String(armExitWatchdog({ pid, afterMs: 300 }).pid)),
+    });
+    process.on('exit', stall);
+    process.exit(0);
+  `, { stderr: writer });
+  fs.closeSync(writer);
+  let watchdogPid = 0;
+  child.stdout.on('data', (s) => { watchdogPid = Number(s); });
+  guard(t, child);
+  t.after(() => {
+    try { if (watchdogPid) process.kill(watchdogPid, 'SIGKILL'); } catch { /* already gone */ }
+    fs.closeSync(reader);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const startedAt = Date.now();
+  const [, signal] = await once(child, 'exit');
+  assert.equal(signal, 'SIGKILL');
+  assert.ok(Date.now() - startedAt < 3000, `took ${Date.now() - startedAt}ms`);
+  let drained = '';
+  const buf = Buffer.alloc(65536);
+  const deadline = Date.now() + 3000;
+  while (!drained.includes('exit stalled') && Date.now() < deadline) {
+    try { drained += buf.toString('utf8', 0, fs.readSync(reader, buf)).replace(/\0/g, ''); } catch (err) { if (err.code !== 'EAGAIN') throw err; await delay(20); }
+  }
+  assert.match(drained, /exit stalled for 0\.3s — watchdog sent SIGKILL/);
+});
+
+function runWatchdogSource({ ppid, afterMs = 0, onWrite = () => {} }) {
+  const events = [];
+  const fakeProcess = {
+    argv: ['node', '123', String(afterMs)],
+    get ppid() { events.push(`ppid ${ppid()}`); return ppid(); },
+    kill: (pid, sig) => events.push(`kill ${pid} ${sig}`),
+    exit: () => { events.push('exit'); throw new Error('exited'); },
+  };
+  let tick;
+  const fakeFs = { writeSync: () => { events.push('write'); onWrite(); } };
+  vm.runInNewContext(WATCHDOG, { require: () => fakeFs, process: fakeProcess, setInterval: (fn) => { tick = fn; }, Date });
+  try { tick(); } catch (err) { if (err.message !== 'exited') throw err; }
+  return events;
+}
+
+test('the parent check is the last thing before the signal, and logging comes after it', () => {
+  let parent = 123;
+  const events = runWatchdogSource({ ppid: () => parent, onWrite: () => { parent = 1; } });
+  assert.deepEqual(events, ['ppid 123', 'kill 123 SIGKILL', 'write', 'exit']);
+});
+
+test('the watchdog signals nothing once its parent is gone, and nothing before the deadline', () => {
+  assert.deepEqual(runWatchdogSource({ ppid: () => 1 }), ['ppid 1', 'exit']);
+  assert.deepEqual(runWatchdogSource({ ppid: () => 123, afterMs: 60000 }), ['ppid 123']);
 });
 
 test('a normal exit leaves no trace and the watchdog goes with it', { timeout: 10000 }, async (t) => {
