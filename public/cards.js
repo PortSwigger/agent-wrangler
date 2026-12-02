@@ -296,7 +296,9 @@ export function tokenChipHtml(s, { expanded } = {}) {
 // actually dispatched with when one was set (autoCompactTokens; see
 // session-manager.js autoCompactTokensError), else the underlying model's own
 // ceiling (modelContextWindow, see agents/index.js maxContextWindowFor),
-// prefixed "~" to mark it as inferred rather than configured. No text label
+// prefixed "~" to mark it as inferred rather than configured. An agent whose
+// CLI picks its own default threshold (presentation.autoCompactDefault, e.g.
+// Claude Code since v2.1.334) shows that label instead. Otherwise no text label
 // (a "compact@"/"max"/"cap" prefix all either misnamed the mechanism or read
 // as a hard ceiling on the much-bigger, ever-growing lifetime total in
 // tokenChipHtml above) — COMPACT_ICON plus the tooltip carry the meaning
@@ -305,7 +307,13 @@ export function tokenChipHtml(s, { expanded } = {}) {
 // detail panel, same as modelPillHtml.
 export function compactPillHtml(s) {
   const explicitMax = s.autoCompactTokens;
-  const maxTokens = explicitMax || s.modelContextWindow;
+  const contextWindow = s.modelContextWindow;
+  const agentDefault = providerMetadataFor(s.agent).presentation?.autoCompactDefault;
+  if (!explicitMax && agentDefault && contextWindow) {
+    const title = `${agentDefault.title}. Model context window: ${contextWindow.toLocaleString('en-US')} tokens`;
+    return `<span class="card-tag" title="${esc(title)}">${COMPACT_ICON}${esc(agentDefault.label)}</span>`;
+  }
+  const maxTokens = explicitMax || contextWindow;
   if (!maxTokens) return '';
   const title = explicitMax
     ? `Auto-compaction ceiling: this session's context is compacted back down once it grows past ${maxTokens.toLocaleString('en-US')} tokens`

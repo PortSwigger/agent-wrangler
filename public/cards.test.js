@@ -168,9 +168,31 @@ test('compactPillHtml: no text label — just the icon, a bare figure, and a too
 });
 
 test('compactPillHtml: falls back to the model\'s own context window, prefixed "~" as inferred, tooltip says estimated', () => {
-  const html = compactPillHtml({ modelContextWindow: 200000 });
+  const html = compactPillHtml({ agent: 'codex', modelContextWindow: 200000 });
   assert.match(html, />~200k<\/span>/);
   assert.match(html, /Auto-compaction ceiling, estimated from the model&#39;s default context window/);
+});
+
+test('compactPillHtml: a Claude session with no threshold shows "auto", with the context window only in the tooltip', () => {
+  for (const agent of [undefined, 'claude']) {
+    const html = compactPillHtml({ agent, modelContextWindow: 1000000 });
+    assert.match(html, /<\/svg>auto<\/span>/);
+    assert.doesNotMatch(html, /~1m|>1m</);
+    assert.match(html, /title="[^"]*Claude Code decides[^"]*v2\.1\.334[^"]*Model context window: 1,000,000 tokens"/);
+  }
+});
+
+test('compactPillHtml: an explicit Claude threshold still shows its number', () => {
+  const html = compactPillHtml({ agent: 'claude', autoCompactTokens: 250000, modelContextWindow: 1000000 });
+  assert.match(html, /<\/svg>250k<\/span>/);
+  assert.doesNotMatch(html, />auto</);
+});
+
+test('compactPillHtml: agents without their own default keep the "~" context-window estimate', () => {
+  for (const agent of ['codex', 'gemini']) {
+    assert.match(compactPillHtml({ agent, modelContextWindow: 272000 }), /<\/svg>~272k<\/span>/);
+  }
+  assert.equal(compactPillHtml({ agent: 'agy', modelContextWindow: null }), '');
 });
 
 test('compactPillHtml: an explicit threshold wins over the inferred model window', () => {

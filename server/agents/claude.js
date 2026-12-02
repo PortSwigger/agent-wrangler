@@ -325,7 +325,10 @@ export const claude = {
   usage: { billingProviders: [{ id: 'anthropic', label: 'Anthropic' }], scanDaily, scanMonth, costUsd: costUsd, unknownModelLabel: 'unknown', catalogFamilies: CATALOG_FAMILIES },
   labels: { liveTitle: true, summaryFirst: false },
   statusSource: 'live-file',
-  presentation: { icon: 'claude', color: '#d97757', estimatedCost: false },
+  presentation: {
+    icon: 'claude', color: '#d97757', estimatedCost: false,
+    autoCompactDefault: { label: 'auto', title: 'Auto-compaction threshold: Claude Code decides (about 400k on most 1M-context models since v2.1.334)' },
+  },
   modelCommand: (model) => `/model ${model}`,
   controls: {
     modelSwitchNote: 'Also becomes your default for new sessions',
