@@ -58,3 +58,12 @@ test('generation cleanup follows boot activation and acquisition of the instance
   assert.ok(cleanup > SRC.indexOf('activateExtension(e.id, { startSweeps: false })'));
   assert.ok(cleanup > SRC.indexOf('instanceLock = await acquireInstanceLock('));
 });
+
+test('host.rebuild() during boot activation finds rebuild declared, not in its TDZ', () => {
+  const declared = SRC.indexOf('let rebuild = () => Promise.resolve();');
+  assert.ok(declared !== -1, 'rebuild must be a no-op until the coalescer is built');
+  assert.ok(declared < SRC.indexOf('rebuild: () => rebuild(),'), 'the façade wiring must not reach a binding still in its TDZ');
+  assert.ok(declared < SRC.indexOf('activateExtension(e.id, { startSweeps: false })'));
+  assert.match(SRC, /\nrebuild = createRebuildCoalescer\(/);
+  assert.doesNotMatch(SRC, /const rebuild = /);
+});
