@@ -98,6 +98,7 @@ import { sweepStaging, sweepGenerations } from './extensions/external.js';
 import { log, logWarn, logError } from './log.js';
 import { dialogsFrame, createRestartBarrier, restartIsQuiet } from './restart-barrier.js';
 import { installShutdownLog } from './shutdown-log.js';
+import { armExitWatchdog } from './exit-watchdog.js';
 import { restartSupported } from './control/handlers/restart.js';
 import { startPriceCatalogRefresh, onPriceCatalogChange, knownModelId } from './price-catalog.js';
 import { createTelemetry, CORE_EMITTER } from './telemetry.js';
@@ -155,7 +156,7 @@ const restartBarrier = createRestartBarrier({
   },
   exit: (reason) => { shutdownLog.noteReason(reason); process.exit(0); },
 });
-const shutdownLog = installShutdownLog();
+const shutdownLog = installShutdownLog({ exitWatchdog: (pid) => armExitWatchdog({ pid }) });
 shutdownLog.onSignal((signal, finish) => restartBarrier.request(`signal ${signal}`, { afterDrain: finish }));
 
 ensurePtyHelperExecutable();
