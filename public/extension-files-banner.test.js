@@ -11,7 +11,8 @@ test('missing extension banner names extensions, persists and yields to urgent a
   const context = vm.createContext({
     deckStatus: 'ready', fdBannerActive: false, quarantinedBuiltins: [], toolSchemaFailures: [],
     missingExtensionFiles: [{ id: 'demo', label: 'Demo' }, { id: 'other', label: 'Other' }],
-    staleGuiSession: null, restartPendingExts: ['Pending'], rolledBackUpdate: null,
+    staleGuiSession: null, restartPendingExts: ['Pending'], restartPendingKey: 'pending@abc', rolledBackUpdate: null,
+    extRestarting: false, canRestartServer: true, restartForExtensions() {},
     rolledBackText: () => null,
     showSystemBanner: (...args) => shown.push(args),
   });
@@ -41,4 +42,30 @@ test('graph recovery clears the missing-files banner before restoring other stan
   vm.runInContext(update, context);
   assert.equal(hidden, 1);
   assert.deepEqual(Array.from(context.missingExtensionFiles), []);
+});
+
+test('the restart-pending banner offers Restart and an × keyed to the installed commits', () => {
+  const shown = [];
+  let restarts = 0;
+  const context = vm.createContext({
+    deckStatus: 'ready', fdBannerActive: false, quarantinedBuiltins: [], toolSchemaFailures: [],
+    missingExtensionFiles: [], staleGuiSession: null, restartPendingExts: ['Pending'],
+    restartPendingKey: 'pending@abc', rolledBackUpdate: null, rolledBackText: () => null,
+    extRestarting: false, canRestartServer: true,
+    restartForExtensions() { restarts += 1; context.extRestarting = true; },
+    showSystemBanner: (...args) => shown.push(args),
+  });
+  vm.runInContext(`${standingBanner}\nsyncStandingBanner();`, context);
+  const opts = shown[0][1];
+  assert.equal(opts.close, true);
+  assert.equal(opts.forever, true);
+  assert.equal(opts.kind, 'ext-restart-pending:pending@abc');
+  assert.equal(opts.action.label, 'Restart');
+  opts.action.onClick();
+  assert.equal(restarts, 1);
+  assert.match(shown.at(-1)[0], /Restarting Agent Wrangler/);
+  context.extRestarting = false;
+  context.canRestartServer = false;
+  vm.runInContext('syncStandingBanner()', context);
+  assert.equal(shown.at(-1)[1].action, null, 'no button when the server cannot restart itself');
 });

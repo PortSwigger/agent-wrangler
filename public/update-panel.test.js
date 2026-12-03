@@ -185,7 +185,7 @@ test('reconnecting after a restart re-enables the Updates restart button', async
     updateStatus: null, updateError: '', updateUnavailable: null,
     updatePanelEl: () => null, extUpdatesEl: () => null, extBgUpdates: null, autoUpdate: 'off',
     noteRestartStatus() {}, noteCodeVersion() {}, applyUpdateStatus() {}, applyExtUpdateStatus() {}, noteRolledBack() {},
-    remountExtensions() {}, extPendingRemoval: new Set(),
+    remountExtensions() {}, extPendingRemoval: new Set(), restartPendingExts: [], syncStandingBanner() {},
     msg: { type: 'config', canRestart: true },
   };
   vm.runInNewContext(`${functionSource('mountUpdatePanel')}
@@ -252,7 +252,7 @@ test('a pending restart renders on reconnect without repeating its error toast',
   const start = source.indexOf('function noteRestartStatus(');
   const fn = source.slice(start, source.indexOf('\n}\n', start) + 3);
   const toasts = [];
-  const ctx = { restartStatus: null, toast: (...args) => toasts.push(args), remountUpdatePanel() {}, remountExtensions() {} };
+  const ctx = { restartStatus: null, toast: (...args) => toasts.push(args), remountUpdatePanel() {}, remountExtensions() {}, restartPendingExts: [], syncStandingBanner() {} };
   vm.runInNewContext(`${fn}\nnoteRestartStatus({ phase: 'pending', message: 'Restart pending' }, { notify: false });`, ctx);
   assert.equal(ctx.restartStatus.phase, 'pending');
   assert.equal(ctx.updatePhase, 'error');

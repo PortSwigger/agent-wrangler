@@ -1098,7 +1098,12 @@ function applyGraph(graph) {
   missingExtensionFiles = Array.isArray(graph.missingExtensionFiles) ? graph.missingExtensionFiles : [];
   if (hadMissingFiles && !missingExtensionFiles.length && !fdBannerActive) hideSystemBanner();
   const hadRestartPending = restartPendingExts.length > 0;
-  restartPendingExts = (graph.extensions || []).filter((e) => e.restartPending).map((e) => e.label || e.id);
+  const pending = (graph.extensions || []).filter((e) => e.restartPending);
+  restartPendingExts = pending.map((e) => e.label || e.id);
+  // The banner's × dismissal is keyed to exactly these installed commits, so
+  // dismissing one update never hides a later one (the reason this banner was
+  // first made undismissable).
+  restartPendingKey = pending.map((e) => `${e.id}@${e.installedSha}`).sort().join(',');
   if (hadRestartPending && !restartPendingExts.length && !fdBannerActive) hideSystemBanner();
   // Unlike the quarantine line this one can clear while the page is open (the
   // Restart tmux button), and syncStandingBanner only ever shows, so hide it here.
@@ -7264,6 +7269,7 @@ applyChatFontSize(chatFontSize());
 let quarantinedBuiltins = [];
 let toolSchemaFailures = [];
 let restartPendingExts = [];
+let restartPendingKey = '';
 let missingExtensionFiles = [];
 // #system-banner is one slot and the fd watchdog is the more urgent producer, so
 // it wins while active and this line is re-asserted when it clears.
@@ -7320,7 +7326,16 @@ function syncStandingBanner() {
     return;
   }
   if (restartPendingExts.length) {
-    showSystemBanner(`⚠ Extension update installed but not loaded (${restartPendingExts.join(', ')}) — restart Agent Wrangler so sessions see its new tools`);
+    if (extRestarting) { showSystemBanner('Restarting Agent Wrangler…'); return; }
+    showSystemBanner(`⚠ Extension update installed but not loaded (${restartPendingExts.join(', ')}) — restart Agent Wrangler so sessions see its new tools`, {
+      level: 1,
+      kind: `ext-restart-pending:${restartPendingKey}`,
+      forever: true,
+      close: true,
+      // Only offered when the server can restart itself: under a bare launcher
+      // an exit would just kill the board.
+      action: canRestartServer ? { label: 'Restart', onClick: () => { restartForExtensions(); syncStandingBanner(); } } : null,
+    });
     return;
   }
   const rollback = rolledBackText(rolledBackUpdate);
@@ -7524,6 +7539,8 @@ function noteRestartStatus(status, { notify = true } = {}) {
     updatePhase = 'error';
     updateError = status.message;
     if (notify) toast(status.message, true);
+    // Takes the restart banner back from "Restarting…" to its Restart button.
+    if (restartPendingExts.length) syncStandingBanner();
   }
   remountUpdatePanel();
   remountExtensions();
@@ -8444,6 +8461,8 @@ function onDeckMessage(msg) {
     extPendingRemoval.clear();
     extPendingInstall = '';
     remountExtensions();
+    // canRestart decides whether the restart banner offers its button.
+    if (restartPendingExts.length) syncStandingBanner();
   }
   // Sent on EVERY connect (before the first graph); the loader is idempotent
   // per id, so a reconnect registers nothing twice. Not awaited — an
