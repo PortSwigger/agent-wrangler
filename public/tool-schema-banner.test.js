@@ -12,7 +12,8 @@ function environment() {
     deckStatus: 'ready', fdBannerActive: false, quarantinedBuiltins: [],
     toolSchemaFailures: [{ extId: 'demo', tools: [{ name: 'first', error: 'bad schema' }, { name: 'second', error: '<unsafe>' }] }, { extId: 'other', tools: [{ name: 'third', error: 'other error' }] }],
     latestExtensions: [{ id: 'demo', label: 'Demo Extension' }],
-    missingExtensionFiles: [], staleGuiSession: null, restartPendingExts: [], rolledBackUpdate: null,
+    missingExtensionFiles: [], staleGuiSession: null, restartPendingExts: [], restartPendingKey: '', rolledBackUpdate: null,
+    extRestarting: false, canRestartServer: true, restartForExtensions() {},
     rolledBackText: () => null, showSystemBanner: (...args) => shown.push(args),
   });
   return { shown, context };

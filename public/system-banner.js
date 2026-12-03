@@ -56,7 +56,9 @@ function isDismissed(level, kind) {
 // omit it for an alert with no "for today" concept. `kind` namespaces that
 // dismissal to one producer — see readDismiss — and is required whenever `level`
 // is given. `forever` makes the dismissal permanent, for a one-off notice whose
-// `kind` already names the single event it reports.
+// `kind` already names the single event it reports. `close` draws the dismiss
+// control as a compact × pinned to the banner's far right instead of a
+// labelled button.
 // The banner grows to fit its text (a long message wraps, more so on a narrow
 // screen), so the space body reserves for it has to follow its real height
 // rather than a fixed one. One observer for the page's lifetime. Without
@@ -70,7 +72,7 @@ function trackHeight(el) {
   heightObserver.observe(el);
 }
 
-export function showSystemBanner(text, { level, kind = 'fd', forever = false, action = null } = {}) {
+export function showSystemBanner(text, { level, kind = 'fd', forever = false, action = null, close = false } = {}) {
   if (isDismissed(level, kind)) return;
   const el = document.getElementById('system-banner');
   el.textContent = '';
@@ -86,14 +88,18 @@ export function showSystemBanner(text, { level, kind = 'fd', forever = false, ac
   }
   if (level != null) {
     const btn = document.createElement('button');
-    btn.className = 'system-banner-dismiss';
-    btn.textContent = forever ? 'Dismiss' : 'Dismiss for today';
+    const label = forever ? 'Dismiss' : 'Dismiss for today';
+    btn.className = close ? 'system-banner-dismiss system-banner-close' : 'system-banner-dismiss';
+    btn.textContent = close ? '×' : label;
+    if (close) { btn.title = label; btn.ariaLabel = label; }
     btn.addEventListener('click', () => {
       writeDismiss(kind, { level, until: forever ? Number.MAX_SAFE_INTEGER : endOfToday() });
       hideSystemBanner();
     });
     el.append(btn);
   }
+  if (level != null && close) el.classList.add('has-close');
+  else el.classList.remove('has-close');
   el.classList.remove('hidden');
   document.body.classList.add('system-banner-open');
   trackHeight(el);

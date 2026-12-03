@@ -1239,6 +1239,14 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
   cursor: pointer; opacity: 0.85;
 }
 .system-banner-dismiss:hover { opacity: 1; background: color-mix(in srgb, var(--snooze-on, var(--bar-on)) 15%, transparent); }
+/* The × variant: pinned to the far right, out of the centred flow, with the
+   banner padded so wrapped text never runs under it. */
+#system-banner.has-close { padding-right: 40px; }
+.system-banner-close {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  width: 22px; height: 22px; padding: 0; border-color: transparent;
+  font-size: 16px; line-height: 1;
+}
 /* A banner's fix-it button: the same outline as dismiss, filled so it reads as
    the main thing to do. */
 .system-banner-action {

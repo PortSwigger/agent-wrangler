@@ -117,3 +117,26 @@ test('an action button runs its callback and sits before the dismiss control', (
   btn.fire('click');
   assert.equal(clicks, 1);
 });
+
+test('close draws the dismiss control as a labelled × and a dismissal is per kind', () => {
+  const env = stubEnv();
+  showSystemBanner('update pending', { level: 1, kind: 'ext-restart-pending:a@111', forever: true, close: true, action: { label: 'Restart', onClick: () => {} } });
+  const close = env.banner.children.at(-1);
+  assert.equal(close.className, 'system-banner-dismiss system-banner-close');
+  assert.equal(close.textContent, '×');
+  assert.equal(close.title, 'Dismiss');
+  assert.equal(env.banner.classList.contains('has-close'), true);
+  close.fire('click');
+  assert.equal(env.visible(), false);
+  showSystemBanner('update pending', { level: 1, kind: 'ext-restart-pending:a@111', forever: true, close: true });
+  assert.equal(env.visible(), false, 'the same installed commit stays dismissed');
+  showSystemBanner('update pending', { level: 1, kind: 'ext-restart-pending:a@222', forever: true, close: true });
+  assert.equal(env.visible(), true, 'a later update breaks back through');
+});
+
+test('a banner without close drops the has-close padding', () => {
+  const env = stubEnv();
+  showSystemBanner('x', { level: 1, kind: 'k1', close: true });
+  showSystemBanner('y', { level: 1, kind: 'k2' });
+  assert.equal(env.banner.classList.contains('has-close'), false);
+});
