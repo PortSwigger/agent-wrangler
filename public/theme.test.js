@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 // theme.js's safeIconUrl resolves against the global `location`, so stub it
@@ -16,7 +16,14 @@ const body = {
     removeProperty(k) { this.props.delete(k); },
   },
 };
-globalThis.document = { body, querySelector: () => null };
+const visibilityListeners = [];
+globalThis.document = {
+  body,
+  querySelector: () => null,
+  hidden: false,
+  addEventListener(type, fn) { if (type === 'visibilitychange') visibilityListeners.push(fn); },
+};
+const setHidden = (hidden) => { document.hidden = hidden; for (const fn of visibilityListeners) fn(); };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 
 // Fake Image whose decode() the test settles by hand, so "assigned only once the
@@ -29,7 +36,7 @@ class FakeImage {
 globalThis.Image = FakeImage;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-const { safeIconUrl, selectStyle, setCustomStyles, onThemeChange, renderThemeRows, themeButtonHtml, themeSwatch, safeColour } = await import('./theme.js');
+const { WALLPAPER_INTERVAL_DEFAULT_S, safeIconUrl, selectStyle, setCustomStyles, onThemeChange, renderThemeRows, themeButtonHtml, themeSwatch, safeColour } = await import('./theme.js');
 
 // ── safeIconUrl ──────────────────────────────────────────────────────────────
 test('safeIconUrl: allows same-origin absolute paths', () => {
@@ -116,6 +123,152 @@ test('wallpaper: with no Image constructor the URL is assigned synchronously', (
     setCustomStyles([sky('e.png')]);
     assert.equal(body.style.backgroundImage, 'url("/styles/sky/e.png")');
   } finally { globalThis.Image = saved; }
+});
+
+// ── wallpaper cycling ────────────────────────────────────────────────────────
+const deck = (files, extra = {}) => ({
+  id: 'deck', name: 'Deck', base: 'dark', icon: 'M0 0', vars: { '--fg': '#eee' },
+  wallpaperUrl: `/styles/deck/${files[0]}`,
+  wallpaperUrls: files.map((f) => `/styles/deck/${f}`),
+  wallpaperInterval: null,
+  ...extra,
+});
+const srcs = () => FakeImage.instances.map((i) => i.src);
+
+async function withClock(fn) {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  FakeImage.instances.length = 0;
+  try { await fn(); } finally {
+    setCustomStyles([sky('after-cycle.png')]);
+    selectStyle('sky');
+    setHidden(false);
+    mock.timers.reset();
+  }
+}
+async function settle() {
+  for (const i of FakeImage.instances) i.resolve?.();
+  for (let n = 0; n < 5; n++) await Promise.resolve();
+}
+
+test('wallpaper cycle: the default interval is five minutes', () => {
+  assert.equal(WALLPAPER_INTERVAL_DEFAULT_S, 300);
+});
+
+test('wallpaper cycle: shows the first, preloads the second, and moves on every default interval', async () => {
+  await withClock(async () => {
+    setCustomStyles([deck(['1.png', '2.png', '3.png'])]);
+    FakeImage.instances.length = 0;
+    selectStyle('deck');
+    assert.deepEqual(srcs(), ['/styles/deck/2.png', '/styles/deck/1.png']);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+
+    FakeImage.instances.length = 0;
+    mock.timers.tick(WALLPAPER_INTERVAL_DEFAULT_S * 1000 - 1);
+    assert.deepEqual(srcs(), []);
+    mock.timers.tick(1);
+    assert.deepEqual(srcs(), ['/styles/deck/2.png', '/styles/deck/3.png']);
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/2.png")');
+
+    mock.timers.tick(WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/3.png")');
+    mock.timers.tick(WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+  });
+});
+
+test('wallpaper cycle: wallpaperInterval sets the period in seconds, with a 10s floor', async () => {
+  await withClock(async () => {
+    setCustomStyles([deck(['1.png', '2.png'], { wallpaperInterval: 30 })]);
+    selectStyle('deck');
+    await settle();
+    mock.timers.tick(30_000);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/2.png")');
+
+    setCustomStyles([deck(['1.png', '2.png'], { wallpaperInterval: 1 })]);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+    mock.timers.tick(9_999);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+    mock.timers.tick(1);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/2.png")');
+  });
+});
+
+test('wallpaper cycle: an unchanged styles push keeps its place and its clock', async () => {
+  await withClock(async () => {
+    setCustomStyles([deck(['1.png', '2.png', '3.png'])]);
+    selectStyle('deck');
+    mock.timers.tick(WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    await settle();
+    mock.timers.tick(100_000);
+    setCustomStyles([deck(['1.png', '2.png', '3.png'])]);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/2.png")');
+    mock.timers.tick(WALLPAPER_INTERVAL_DEFAULT_S * 1000 - 100_000);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/3.png")');
+  });
+});
+
+test('wallpaper cycle: the clock pauses while the tab is hidden and resumes with the time left', async () => {
+  await withClock(async () => {
+    setCustomStyles([deck(['1.png', '2.png'])]);
+    selectStyle('deck');
+    await settle();
+    mock.timers.tick(200_000);
+    setHidden(true);
+    mock.timers.tick(10 * WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+    setHidden(false);
+    mock.timers.tick(99_999);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/1.png")');
+    mock.timers.tick(1);
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/2.png")');
+  });
+});
+
+test('wallpaper cycle: switching to another theme stops it', async () => {
+  await withClock(async () => {
+    setCustomStyles([deck(['1.png', '2.png']), sky('still.png')]);
+    selectStyle('deck');
+    selectStyle('sky');
+    await settle();
+    assert.equal(body.style.backgroundImage, 'url("/styles/sky/still.png")');
+    FakeImage.instances.length = 0;
+    mock.timers.tick(10 * WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    assert.deepEqual(srcs(), []);
+    assert.equal(body.style.backgroundImage, 'url("/styles/sky/still.png")');
+  });
+});
+
+test('wallpaper cycle: one listed wallpaper, or a raw background, never cycles', async () => {
+  await withClock(async () => {
+    setCustomStyles([deck(['only.png'])]);
+    FakeImage.instances.length = 0;
+    selectStyle('deck');
+    assert.deepEqual(srcs(), ['/styles/deck/only.png']);
+    await settle();
+    mock.timers.tick(10 * WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    assert.equal(FakeImage.instances.length, 1);
+    assert.equal(body.style.backgroundImage, 'url("/styles/deck/only.png")');
+
+    FakeImage.instances.length = 0;
+    setCustomStyles([deck(['1.png', '2.png'], { background: 'linear-gradient(red, blue)' })]);
+    mock.timers.tick(10 * WALLPAPER_INTERVAL_DEFAULT_S * 1000);
+    assert.deepEqual(srcs(), []);
+    assert.equal(body.style.backgroundImage, 'linear-gradient(red, blue)');
+  });
 });
 
 // ── applyStyle: palette untouched when only the wallpaper moved ──────────────
