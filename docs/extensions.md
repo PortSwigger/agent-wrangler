@@ -209,8 +209,8 @@ theme's id, which is what a browser saves as its choice, so keep it stable acros
 
 A theme can show several wallpapers in turn. List them in `assets.wallpapers`, such as
 `"wallpapers": ["dawn.jpg", "noon.jpg", "dusk.jpg"]`. The board shows each one for
-`wallpaperInterval` seconds, a top-level number that defaults to 300 (5 minutes) and cannot go
-below 10, then moves to the next and wraps round. It loads the next file before swapping, so the
+`wallpaperInterval` seconds, a top-level number that defaults to 300 (5 minutes) and is held
+between 10 and 86400 (a day), then moves to the next and wraps round. It loads the next file before swapping, so the
 board never flashes to its flat colour, and its clock pauses while the tab is hidden. When
 `wallpapers` lists at least one valid file it takes precedence and `wallpaper` is not shown. A list
 with one file shows that file and does not cycle. Older Agent Wrangler versions ignore `wallpapers`,

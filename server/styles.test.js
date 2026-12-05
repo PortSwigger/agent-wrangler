@@ -250,3 +250,13 @@ test('assetPath serves every file assets.wallpapers declares, and nothing undecl
   assert.equal(assetPath('deck', 'theme.json', ext(dir)), null);
   assert.equal(assetPath('deck', 'a.png,b.png', ext(dir)), null);
 });
+
+test('assetPath refuses a traversal name even when assets.wallpapers or assets.wallpaper declares it', () => {
+  const root = makeStylesDir();
+  fs.writeFileSync(path.join(root, 'secret.txt'), 'nope');
+  seedStyle(root, 'deck', { ...VALID, assets: { wallpaper: '../secret.txt', wallpapers: ['a.png', '../secret.txt', 'sub/b.png'] } }, { 'a.png': 'a' });
+  assert.equal(assetPath('deck', 'a.png', ext(root)), path.join(root, 'deck', 'a.png'));
+  assert.equal(assetPath('deck', '../secret.txt', ext(root)), null);
+  assert.equal(assetPath('deck', 'sub/b.png', ext(root)), null);
+  assert.deepEqual(listStyles(ext(root), makeStylesDir())[0].wallpaperUrls, ['/styles/deck/a.png']);
+});

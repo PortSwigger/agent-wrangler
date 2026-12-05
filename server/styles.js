@@ -121,7 +121,7 @@ function wallpaperCycle(list) {
 function declaredAssets(m) {
   return Object.values(m.assets || {})
     .flatMap((v) => (Array.isArray(v) ? v : [v]))
-    .filter((v) => typeof v === 'string');
+    .filter(isSafeSegment);
 }
 
 // The theme sources in precedence order: each enabled extension's `themes` dir
@@ -157,7 +157,7 @@ export function listStyles(extThemes = [], customDir = CUSTOM_STYLES_DIR) {
 // listStyles took that id from, so every theme's wallpaper serves through
 // /styles/<id>/<file>.
 export function assetPath(id, file, extThemes = [], customDir = CUSTOM_STYLES_DIR) {
-  if (!isSafeSegment(id)) return null;
+  if (!isSafeSegment(id) || !isSafeSegment(file)) return null;
   for (const src of sources(customDir, extThemes)) {
     if (src.off.includes(id)) continue;
     const m = readManifest(src.dir, id);

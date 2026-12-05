@@ -202,6 +202,29 @@ test('wallpaper cycle: wallpaperInterval sets the period in seconds, with a 10s 
   });
 });
 
+test('wallpaper cycle: a huge wallpaperInterval is held to a day, inside the real setTimeout range', () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const delays = [];
+  globalThis.setTimeout = (fn, ms) => { delays.push(ms); return realSetTimeout(() => {}, 0); };
+  globalThis.clearTimeout = (t) => realClearTimeout(t);
+  try {
+    for (const v of [2_592_000, 1e300]) {
+      delays.length = 0;
+      setCustomStyles([deck(['1.png', '2.png'], { wallpaperInterval: v })]);
+      selectStyle('deck');
+      assert.deepEqual(delays, [86_400_000], String(v));
+      assert.ok(delays[0] <= 2 ** 31 - 1);
+      selectStyle('dark');
+    }
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    setCustomStyles([sky('after-cycle.png')]);
+    selectStyle('sky');
+  }
+});
+
 test('wallpaper cycle: an unchanged styles push keeps its place and its clock', async () => {
   await withClock(async () => {
     setCustomStyles([deck(['1.png', '2.png', '3.png'])]);
