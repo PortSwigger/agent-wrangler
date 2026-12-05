@@ -28,6 +28,10 @@ const themeDir = path.join(tmp, 'themes');
 fs.mkdirSync(path.join(themeDir, 'route-sky'), { recursive: true });
 fs.writeFileSync(path.join(themeDir, 'route-sky', 'theme.json'), JSON.stringify({ name: 'Route sky', base: 'dark', icon: 'M0 0', assets: { wallpaper: 'w.svg' } }));
 fs.writeFileSync(path.join(themeDir, 'route-sky', 'w.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+fs.mkdirSync(path.join(themeDir, 'route-deck'), { recursive: true });
+fs.writeFileSync(path.join(themeDir, 'route-deck', 'theme.json'), JSON.stringify({ name: 'Route deck', base: 'dark', icon: 'M0 0', assets: { wallpapers: ['a.svg', 'b.svg', '../secret-beside.txt'] }, wallpaperInterval: 60 }));
+fs.writeFileSync(path.join(themeDir, 'secret-beside.txt'), 'nope\n');
+for (const f of ['a.svg', 'b.svg', 'c.svg']) fs.writeFileSync(path.join(themeDir, 'route-deck', f), '<svg xmlns="http://www.w3.org/2000/svg"/>');
 
 const dirs = { checklist: extDir };
 let themeDirs = [{ id: 'sky-ext', dir: themeDir }];
@@ -204,6 +208,24 @@ test('an enabled extension\'s themes are listed and their declared assets served
   const gone = (await (await fetch(`${base}/api/styles`)).json()).styles;
   assert.equal(gone.some((s) => s.id === 'route-sky'), false);
   assert.equal((await fetch(`${base}/styles/route-sky/w.svg`)).status, 404);
+});
+
+test('a theme\'s assets.wallpapers are listed and served; an undeclared file beside them is not', async () => {
+  themeDirs = [{ id: 'sky-ext', dir: themeDir }];
+  const listed = (await (await fetch(`${base}/api/styles`)).json()).styles.find((s) => s.id === 'route-deck');
+  assert.deepEqual(listed.wallpaperUrls, ['/styles/route-deck/a.svg', '/styles/route-deck/b.svg']);
+  assert.equal(listed.wallpaperUrl, '/styles/route-deck/a.svg');
+  assert.equal(listed.wallpaperInterval, 60);
+  assert.equal((await fetch(`${base}/styles/route-deck/a.svg`)).status, 200);
+  assert.equal((await fetch(`${base}/styles/route-deck/b.svg`)).status, 200);
+  assert.equal((await fetch(`${base}/styles/route-deck/c.svg`)).status, 404);
+  assert.equal((await fetch(`${base}/styles/route-deck/theme.json`)).status, 404);
+  for (const p of ['..%2Fsecret-beside.txt', '..%252Fsecret-beside.txt', '%2E%2E%2Fsecret-beside.txt']) {
+    const r = await fetch(`${base}/styles/route-deck/${p}`);
+    assert.notEqual(r.status, 200, p);
+    assert.doesNotMatch(await r.text(), /nope/, p);
+  }
+  themeDirs = [];
 });
 
 test('a theme its extension has switched off is neither listed nor served', async () => {

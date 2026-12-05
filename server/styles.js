@@ -74,7 +74,8 @@ function scanStyles(dir, editable, extension = null, off = []) {
     if (!e.isDirectory() || off.includes(e.name)) continue;
     const m = readManifest(dir, e.name);
     if (!m) continue;
-    const wallpaper = isSafeSegment(m.assets?.wallpaper) ? m.assets.wallpaper : null;
+    const cycle = wallpaperCycle(m.assets?.wallpapers);
+    const wallpaper = cycle[0] ?? (isSafeSegment(m.assets?.wallpaper) ? m.assets.wallpaper : null);
     const iconImage = isSafeSegment(m.assets?.iconImage) ? m.assets.iconImage : null;
     styles.push({
       id: e.name,
@@ -89,6 +90,11 @@ function scanStyles(dir, editable, extension = null, off = []) {
       // precedence over wallpaperUrl on the client.
       background: typeof m.background === 'string' ? m.background : null,
       wallpaperUrl: wallpaper ? `/styles/${e.name}/${wallpaper}` : null,
+      // `assets.wallpapers`, when it has two or more files, is a set the client
+      // cycles through every `wallpaperInterval` seconds. It wins over
+      // `assets.wallpaper`, which stays the single still an older server shows.
+      wallpaperUrls: cycle.map((f) => `/styles/${e.name}/${f}`),
+      wallpaperInterval: Number.isFinite(m.wallpaperInterval) && m.wallpaperInterval > 0 ? m.wallpaperInterval : null,
       iconImageUrl: iconImage ? `/styles/${e.name}/${iconImage}` : null,
       editable,
       ...(extension ? { extension } : {}),
@@ -105,6 +111,17 @@ function scanStyles(dir, editable, extension = null, off = []) {
 function isSafeSegment(s) {
   return typeof s === 'string' && s.length > 0 && s !== '.' && s !== '..' &&
     !s.includes('/') && !s.includes('\\') && !s.includes('\0');
+}
+
+function wallpaperCycle(list) {
+  return Array.isArray(list) ? [...new Set(list.filter(isSafeSegment))] : [];
+}
+
+// Every file a manifest declares under `assets`, the `wallpapers` list included.
+function declaredAssets(m) {
+  return Object.values(m.assets || {})
+    .flatMap((v) => (Array.isArray(v) ? v : [v]))
+    .filter(isSafeSegment);
 }
 
 // The theme sources in precedence order: each enabled extension's `themes` dir
@@ -140,13 +157,12 @@ export function listStyles(extThemes = [], customDir = CUSTOM_STYLES_DIR) {
 // listStyles took that id from, so every theme's wallpaper serves through
 // /styles/<id>/<file>.
 export function assetPath(id, file, extThemes = [], customDir = CUSTOM_STYLES_DIR) {
-  if (!isSafeSegment(id)) return null;
+  if (!isSafeSegment(id) || !isSafeSegment(file)) return null;
   for (const src of sources(customDir, extThemes)) {
     if (src.off.includes(id)) continue;
     const m = readManifest(src.dir, id);
     if (!m) continue;
-    const declared = Object.values(m.assets || {});
-    return declared.includes(file) ? path.join(src.dir, id, file) : null;
+    return declaredAssets(m).includes(file) ? path.join(src.dir, id, file) : null;
   }
   return null;
 }

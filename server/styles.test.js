@@ -202,3 +202,61 @@ test('assetPath serves an extension theme asset from the source listStyles picke
   assert.equal(assetPath('sky', 'theme.json', themes, custom), null);
   assert.equal(assetPath('sky', 'wallpaper.png', [], custom), null);
 });
+
+test('listStyles: a theme with only assets.wallpaper lists as before, with no cycle', () => {
+  const dir = makeStylesDir();
+  seedStyle(dir, 'single', VALID, { 'wallpaper.png': 'x' });
+  const s = listStyles(ext(dir), makeStylesDir())[0];
+  assert.equal(s.wallpaperUrl, '/styles/single/wallpaper.png');
+  assert.deepEqual(s.wallpaperUrls, []);
+  assert.equal(s.wallpaperInterval, null);
+});
+
+test('listStyles: assets.wallpapers lists its files in order and wins over assets.wallpaper', () => {
+  const dir = makeStylesDir();
+  seedStyle(dir, 'deck', { ...VALID, assets: { wallpaper: 'still.png', wallpapers: ['a.png', 'b.png', 'a.png', '../x.png', 7, 'c.png'] }, wallpaperInterval: 90 });
+  const s = listStyles(ext(dir), makeStylesDir())[0];
+  assert.deepEqual(s.wallpaperUrls, ['/styles/deck/a.png', '/styles/deck/b.png', '/styles/deck/c.png']);
+  assert.equal(s.wallpaperUrl, '/styles/deck/a.png');
+  assert.equal(s.wallpaperInterval, 90);
+});
+
+test('listStyles: an empty or all-invalid assets.wallpapers falls back to assets.wallpaper', () => {
+  const dir = makeStylesDir();
+  seedStyle(dir, 'empty', { ...VALID, assets: { wallpaper: 'still.png', wallpapers: [] } });
+  seedStyle(dir, 'junk', { ...VALID, assets: { wallpaper: 'still.png', wallpapers: ['../a.png', ''] } });
+  seedStyle(dir, 'notlist', { ...VALID, assets: { wallpaper: 'still.png', wallpapers: 'a.png' } });
+  for (const s of listStyles(ext(dir), makeStylesDir())) {
+    assert.equal(s.wallpaperUrl, `/styles/${s.id}/still.png`, s.id);
+    assert.deepEqual(s.wallpaperUrls, [], s.id);
+  }
+});
+
+test('listStyles: wallpaperInterval must be a positive number, else null', () => {
+  const dir = makeStylesDir();
+  for (const [id, v] of [['zero', 0], ['neg', -5], ['str', '60'], ['inf', 'Infinity']]) {
+    seedStyle(dir, id, { ...VALID, assets: { wallpapers: ['a.png', 'b.png'] }, wallpaperInterval: v });
+  }
+  for (const s of listStyles(ext(dir), makeStylesDir())) assert.equal(s.wallpaperInterval, null, s.id);
+});
+
+test('assetPath serves every file assets.wallpapers declares, and nothing undeclared beside them', () => {
+  const dir = makeStylesDir();
+  seedStyle(dir, 'deck', { ...VALID, assets: { wallpaper: 'still.png', wallpapers: ['a.png', 'b.png'] } }, { 'still.png': 's', 'a.png': 'a', 'b.png': 'b', 'c.png': 'c' });
+  assert.equal(assetPath('deck', 'still.png', ext(dir)), path.join(dir, 'deck', 'still.png'));
+  assert.equal(assetPath('deck', 'a.png', ext(dir)), path.join(dir, 'deck', 'a.png'));
+  assert.equal(assetPath('deck', 'b.png', ext(dir)), path.join(dir, 'deck', 'b.png'));
+  assert.equal(assetPath('deck', 'c.png', ext(dir)), null);
+  assert.equal(assetPath('deck', 'theme.json', ext(dir)), null);
+  assert.equal(assetPath('deck', 'a.png,b.png', ext(dir)), null);
+});
+
+test('assetPath refuses a traversal name even when assets.wallpapers or assets.wallpaper declares it', () => {
+  const root = makeStylesDir();
+  fs.writeFileSync(path.join(root, 'secret.txt'), 'nope');
+  seedStyle(root, 'deck', { ...VALID, assets: { wallpaper: '../secret.txt', wallpapers: ['a.png', '../secret.txt', 'sub/b.png'] } }, { 'a.png': 'a' });
+  assert.equal(assetPath('deck', 'a.png', ext(root)), path.join(root, 'deck', 'a.png'));
+  assert.equal(assetPath('deck', '../secret.txt', ext(root)), null);
+  assert.equal(assetPath('deck', 'sub/b.png', ext(root)), null);
+  assert.deepEqual(listStyles(ext(root), makeStylesDir())[0].wallpaperUrls, ['/styles/deck/a.png']);
+});

@@ -204,8 +204,18 @@ Supported manifest contributions are:
 `themes` (1.43.0) names a directory inside the extension, such as `board: { themes: 'themes' }`. Each
 subdirectory is one theme: `<id>/theme.json` with
 `name`, `icon` and `base` (`dark` or `light`), optional `colors`, `font` and `background`, and
-`assets` (`wallpaper`, `iconImage`) naming files beside it. The folder name is the theme's id, which
-is what a browser saves as its choice, so keep it stable across releases.
+`assets` (`wallpaper`, `wallpapers`, `iconImage`) naming files beside it. The folder name is the
+theme's id, which is what a browser saves as its choice, so keep it stable across releases.
+
+A theme can show several wallpapers in turn. List them in `assets.wallpapers`, such as
+`"wallpapers": ["dawn.jpg", "noon.jpg", "dusk.jpg"]`. The board shows each one for
+`wallpaperInterval` seconds, a top-level number that defaults to 300 (5 minutes) and is held
+between 10 and 86400 (a day), then moves to the next and wraps round. It loads the next file before swapping, so the
+board never flashes to its flat colour, and its clock pauses while the tab is hidden. When
+`wallpapers` lists at least one valid file it takes precedence and `wallpaper` is not shown. A list
+with one file shows that file and does not cycle. Older Agent Wrangler versions ignore `wallpapers`,
+so set `wallpaper` as well if the theme should still have a wallpaper there. A `background` value
+takes precedence over both. A theme with only `wallpaper` behaves as it always has.
 
 A theme starts from its base and overrides only what it sets. The `light` base is the built-in Light
 theme and the `dark` base is the built-in Dark theme, so a light-based theme inherits Light's fonts,

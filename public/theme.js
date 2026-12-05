@@ -121,8 +121,84 @@ function applyStyle(style) {
     updateDiffSyntaxPalette();
     themeChangeHook?.({ id: style.id, base: style.base === 'light' ? 'light' : 'dark' });
   }
-  setBackground(style);
+  syncWallpaperCycle(style);
+  setBackground(style, cycleUrl(style));
   setFavicon(style);
+}
+
+// A theme whose manifest lists several `assets.wallpapers` shows each in turn,
+// every `wallpaperInterval` seconds (WALLPAPER_INTERVAL_DEFAULT_S when unset,
+// held between 10 seconds and a day so the delay stays inside setTimeout's range),
+// through the same decode-first swap as any other wallpaper change. The clock
+// pauses while the tab is hidden, and the next still is fetched ahead of its
+// turn. A styles push that leaves the theme's list and interval unchanged
+// keeps the cycle where it is.
+export const WALLPAPER_INTERVAL_DEFAULT_S = 5 * 60;
+const WALLPAPER_INTERVAL_MIN_S = 10;
+const WALLPAPER_INTERVAL_MAX_S = 24 * 60 * 60;
+const cycle = { key: null, urls: [], index: 0, ms: 0, timer: null, due: 0, left: 0 };
+
+function cycleUrls(style) {
+  const urls = style.background ? [] : style.wallpaperUrls;
+  return Array.isArray(urls) && urls.length > 1 ? urls : [];
+}
+
+function cycleUrl(style) {
+  return cycleUrls(style).length ? cycle.urls[cycle.index] : style.wallpaperUrl;
+}
+
+function syncWallpaperCycle(style) {
+  const urls = cycleUrls(style);
+  const wanted = Number.isFinite(style.wallpaperInterval) && style.wallpaperInterval > 0 ? style.wallpaperInterval : WALLPAPER_INTERVAL_DEFAULT_S;
+  const seconds = Math.min(WALLPAPER_INTERVAL_MAX_S, Math.max(WALLPAPER_INTERVAL_MIN_S, wanted));
+  const key = urls.length ? JSON.stringify([style.id, urls, seconds]) : null;
+  if (key === cycle.key) return;
+  clearTimeout(cycle.timer);
+  Object.assign(cycle, { key, urls, index: 0, ms: seconds * 1000, timer: null, left: 0 });
+  if (!key) return;
+  watchVisibility();
+  preloadWallpaper(urls[1]);
+  if (isHidden()) cycle.left = cycle.ms;
+  else scheduleWallpaper(cycle.ms);
+}
+
+function scheduleWallpaper(ms) {
+  cycle.due = Date.now() + ms;
+  cycle.timer = setTimeout(advanceWallpaper, ms);
+}
+
+function advanceWallpaper() {
+  cycle.timer = null;
+  cycle.index = (cycle.index + 1) % cycle.urls.length;
+  setBackground({ wallpaperUrl: cycle.urls[cycle.index] }, cycle.urls[cycle.index]);
+  preloadWallpaper(cycle.urls[(cycle.index + 1) % cycle.urls.length]);
+  scheduleWallpaper(cycle.ms);
+}
+
+function preloadWallpaper(url) {
+  if (typeof Image !== 'function') return;
+  const img = new Image();
+  img.src = url;
+  img.decode?.().catch(() => {});
+}
+
+function isHidden() { return document.hidden === true; }
+
+let visibilityWatched = false;
+function watchVisibility() {
+  if (visibilityWatched || typeof document.addEventListener !== 'function') return;
+  visibilityWatched = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!cycle.key) return;
+    if (isHidden()) {
+      if (!cycle.timer) return;
+      clearTimeout(cycle.timer);
+      cycle.timer = null;
+      cycle.left = Math.max(0, cycle.due - Date.now());
+    } else if (!cycle.timer) {
+      scheduleWallpaper(cycle.left);
+    }
+  });
 }
 
 // A background-image assigned before the browser holds the file paints as NO
@@ -137,17 +213,17 @@ function applyStyle(style) {
 let wantedBackground = null;
 let appliedPaletteKey = null;
 let wallpaperSeq = 0;
-function setBackground(style) {
+function setBackground(style, wallpaperUrl = style.wallpaperUrl) {
   const bg = style.background
     ? style.background
-    : (style.wallpaperUrl ? `url("${style.wallpaperUrl}")` : '');
+    : (wallpaperUrl ? `url("${wallpaperUrl}")` : '');
   if (bg === wantedBackground) return;
   wantedBackground = bg;
   const seq = ++wallpaperSeq;
   const commit = () => { if (seq === wallpaperSeq) document.body.style.backgroundImage = bg; };
-  if (!style.wallpaperUrl || style.background || typeof Image !== 'function') { commit(); return; }
+  if (!wallpaperUrl || style.background || typeof Image !== 'function') { commit(); return; }
   const img = new Image();
-  img.src = style.wallpaperUrl;
+  img.src = wallpaperUrl;
   const ready = typeof img.decode === 'function'
     ? img.decode()
     : new Promise((resolve) => { img.onload = resolve; img.onerror = resolve; });
