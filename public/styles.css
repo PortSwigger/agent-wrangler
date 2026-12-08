@@ -974,6 +974,13 @@ body.light #sn-when, body.light #m-sch-at, body.light #m-sch-time { color-scheme
 .setting-label { font-size: 13px; color: var(--fg); font-weight: 500; }
 .setting-help { font-size: 12px; color: var(--fg-muted); line-height: 1.5; margin-top: 3px; }
 .setting-row-text .setting-copy { flex: 1; }
+.setting-row-chips .setting-copy { flex: 1; }
+/* Settings › Appearance › Card chips: checkboxes beside a live sample card. */
+.card-chips-setting { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; margin-top: 10px; }
+.card-chips-list { display: grid; grid-template-columns: repeat(2, minmax(110px, auto)); gap: 6px 18px; }
+.modal-card label.card-chips-option { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; text-transform: none; color: var(--fg); cursor: pointer; }
+.modal-card label.card-chips-option input[type="checkbox"] { width: auto; margin: 0; }
+.card-chips-sample { flex: 1 1 260px; min-width: 240px; max-width: 360px; }
 .modal-card select.setting-select { flex: 0 0 auto; width: auto; max-width: 280px; }
 .setting-text-input {
   width: 100%; margin-top: 8px; padding: 5px 8px; font: inherit; font-size: 12px;

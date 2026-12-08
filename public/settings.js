@@ -18,6 +18,9 @@
 //     by a renamed option) falls back to `default` rather than reaching a consumer.
 //   type 'text' → a free-text string (optional `placeholder`), saved on change
 //     (Enter or blur); getSetting returns the string.
+//   type 'chips' → a list of strings stored as JSON (the hidden card-chip keys),
+//     rendered as a mount point the `cardChips` bridge fills; getSetting returns
+//     a fresh array, the default when the stored value is not a list of strings.
 //   type 'select' → one of `groups` ([{ label, options: [{ value, label }] }]),
 //     rendered as a dropdown with one optgroup per group, for a choice too long
 //     for a row of pills; getSetting returns the chosen `value` string.
@@ -184,6 +187,17 @@ export const SETTINGS = [
     help: 'The agent and model Agent Wrangler and its extensions use for small one-shot jobs that name no model of their own, such as the archive memory review. Each run has every tool off and is billed to the card it ran for.',
     default: 'claude:haiku',
   },
+  // Which session-card chips the board hides, as a list of chip keys
+  // (cards.js CORE_CHIPS, or `<extId>:<contribId>` for an extension's pill).
+  // Empty by default, so every chip shows until the user opts out. The row is a
+  // mount point: app.js fills it with card-chips-panel.js, which knows the chips.
+  {
+    id: 'hiddenCardChips',
+    type: 'chips',
+    label: 'Card chips',
+    help: 'Choose which chips the session cards on the board show. The session panel always shows every chip. Saved for this browser.',
+    default: [],
+  },
   {
     id: 'terminalSide',
     type: 'segmented',
@@ -231,7 +245,7 @@ export const SETTINGS = [
 // toggle per server extension off graph.extensions, so a new extension needs
 // no settings.js edit at all.
 export const SETTINGS_TABS = [
-  { id: 'appearance', label: 'Appearance', settingIds: ['terminalSide', 'toastPosition', 'notificationSnoozeMinutes'] },
+  { id: 'appearance', label: 'Appearance', settingIds: ['terminalSide', 'toastPosition', 'notificationSnoozeMinutes', 'hiddenCardChips'] },
   { id: 'decks', label: 'Decks', settingIds: [] },
   {
     id: 'sessions',
@@ -258,7 +272,7 @@ export const SETTINGS_TABS = [
 // with its own sessions, read from and written to the deck chosen in the
 // picker. A board with only its own deck keeps SETTINGS_TABS.
 export const BOARD_TABS = [
-  { id: 'appearance', label: 'Appearance', settingIds: ['terminalSide', 'toastPosition', 'notificationSnoozeMinutes'] },
+  { id: 'appearance', label: 'Appearance', settingIds: ['terminalSide', 'toastPosition', 'notificationSnoozeMinutes', 'hiddenCardChips'] },
   { id: 'board', label: 'Board', settingIds: ['subagentsExpandedByDefault', 'childFullViewByDefault', 'chatViewDefault', 'suppressNudgedPrToasts'] },
   { id: 'decks', label: 'Decks', settingIds: [] },
   { id: 'shortcuts', label: 'Shortcuts', settingIds: ['flipNavHotkeys'] },
@@ -410,6 +424,9 @@ let extensionsBridge = { mount: () => {} };
 let updatesBridge = { mount: () => {} };
 let decksBridge = { mount: () => {} };
 let outsideClientsBridge = { mount: () => {} };
+// Fills the Card chips row: app.js knows the chips (core and extension) and
+// draws the live sample card.
+let cardChipsBridge = { mount: () => {} };
 // { decks() } lists the board's decks for the picker as deck-settings.js
 // settingsDeckChoices does, own first; { startup(key) } is that deck's startup
 // choices. One deck means the single-deck layout.
@@ -427,8 +444,15 @@ function readStored(def, deck = OWN_DECK) {
     return v == null ? def.default : v;
   }
   const raw = localStorage.getItem(STORE_PREFIX + def.id);
-  if (raw == null) return def.default;
+  if (raw == null) return Array.isArray(def.default) ? [...def.default] : def.default;
   if (def.type === 'toggle') return raw === '1';
+  if (def.type === 'chips') {
+    try {
+      const list = JSON.parse(raw);
+      if (Array.isArray(list) && list.every((k) => typeof k === 'string')) return list;
+    } catch { /* hand-edited: fall back */ }
+    return [...def.default];
+  }
   // Validated, not trusted: localStorage outlives the option list that wrote it,
   // so a value no entry still offers must not reach a consumer switching on it.
   if (def.type === 'segmented') {
@@ -439,7 +463,9 @@ function readStored(def, deck = OWN_DECK) {
 
 function writeStored(def, value, deck = OWN_DECK) {
   if (def.scope === 'server') { serverBridge.set(def.id, value, deck); return; }
-  const raw = def.type === 'toggle' ? (value ? '1' : '0') : String(value);
+  const raw = def.type === 'toggle' ? (value ? '1' : '0')
+    : def.type === 'chips' ? JSON.stringify(Array.isArray(value) ? value.filter((k) => typeof k === 'string') : [])
+      : String(value);
   localStorage.setItem(STORE_PREFIX + def.id, raw);
 }
 
@@ -537,6 +563,15 @@ function rowHtml(baseDef, deck = OWN_DECK) {
           ${def.help ? `<div class="setting-help">${esc(def.help)}</div>` : ''}
         </div>
         <select class="setting-select" aria-label="${esc(def.label)}">${extra}${groups}</select>
+      </div>`;
+  }
+  if (def.type === 'chips') {
+    return `<div class="setting-row setting-row-chips" data-id="${esc(def.id)}">
+        <div class="setting-copy">
+          <div class="setting-label">${esc(def.label)}</div>
+          ${def.help ? `<div class="setting-help">${esc(def.help)}</div>` : ''}
+          <div class="card-chips-setting" id="settings-card-chips"></div>
+        </div>
       </div>`;
   }
   if (def.type === 'text') {
@@ -707,6 +742,7 @@ export function refreshDeckSettings() {
 
 function mountAll(body) {
   mountDeckHosts(body);
+  cardChipsBridge.mount(body.querySelector('#settings-card-chips'));
   decksBridge.mount(body.querySelector('#settings-decks'));
 }
 
@@ -823,7 +859,7 @@ function selectTab(body, tabId, focus = false) {
 // `server` is the { get(id), set(id, value) } bridge for scope:'server' entries;
 // `appearance` is the theme/font-size bridge described above; `onChange(id, value)`
 // fires after every write, either scope.
-export function initSettings({ server, appearance, onChange, extensions, updates, decks, outsideClients, deckScope: scope } = {}) {
+export function initSettings({ server, appearance, onChange, extensions, updates, decks, outsideClients, cardChips, deckScope: scope } = {}) {
   if (scope) deckScope = scope;
   if (server) serverBridge = server;
   if (appearance) appearanceBridge = appearance;
@@ -832,6 +868,7 @@ export function initSettings({ server, appearance, onChange, extensions, updates
   if (updates) updatesBridge = updates;
   if (decks) decksBridge = decks;
   if (outsideClients) outsideClientsBridge = outsideClients;
+  if (cardChips) cardChipsBridge = cardChips;
   const btn = document.getElementById('settings-btn');
   const modal = document.getElementById('settings-modal');
   const body = document.getElementById('settings-body');
