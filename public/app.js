@@ -4,7 +4,7 @@ import { dispatchPick, readDispatchPick, saveDispatchPick } from './dispatch-pre
 import { createDispatchModelPicker } from './dispatch-model-picker.js';
 import { effortsOf } from './model-front.js';
 import { createSoundMigration } from './sound-migration.js';
-import { settledStatus } from './settled-status.js';
+import { finishStep } from './finish-tracking.js';
 /* global Terminal, FitAddon, WebLinksAddon, ClipboardAddon, Unicode11Addon */
 import {
   snoozePhase, resolveUntil, wakeLabel,
@@ -3972,7 +3972,10 @@ function armNewTask(on) {
 // set) are authoritative and don't flap, so they settle instantly — no latency
 // hit on the common case; only the flappy scrape/resume-fork sessions pay the
 // extra poll (settled-status.js).
-let prevStatusById = new Map(); // last *settled* status — drives the transition
+//
+// A turn that ends with background work still running is held as 'job' and
+// finishes only when that work is gone (finish-tracking.js).
+let prevStatusById = new Map(); // last *settled* record — drives the transition
 let lastRawById = new Map();    // last raw observation — confirms a status settling
 
 function trackJustFinished(sessions) {
@@ -3985,9 +3988,9 @@ function trackJustFinished(sessions) {
   // transition until the second poll.
   let playFinishCue = false;
   for (const s of sessions) {
-    const prev = prevStatusById.get(s.sessionId);
-    const settled = settledStatus(s, prev, lastRawById.get(s.sessionId));
-    if (prev === 'working' && settled === 'idle') {
+    const step = finishStep(s, prevStatusById.get(s.sessionId), lastRawById.get(s.sessionId));
+    const settled = step.settled.status;
+    if (step.finished) {
       justFinished.add(s.sessionId); jfChanged = true;
       if (!playFinishCue && !focusSuppresses('session', s.sessionId) && !notifSnooze.allActive()) playFinishCue = true;
     }
@@ -3996,8 +3999,8 @@ function trackJustFinished(sessions) {
     // (never scraped), so it doesn't flap, and clearing an ack only ever re-arms
     // the alarm — the safe direction for an attention signal.
     if (s.status !== 'needs-you') acknowledgedAt.delete(s.sessionId);
-    nextRaw.set(s.sessionId, s.status);
-    nextSettled.set(s.sessionId, settled);
+    nextRaw.set(s.sessionId, step.raw);
+    nextSettled.set(s.sessionId, step.settled);
   }
   for (const sid of [...justFinished]) if (!nextSettled.has(sid) && justFinished.delete(sid)) jfChanged = true;
   // Drop unread bookmarks for sessions that have left the board (archived/gone) —
