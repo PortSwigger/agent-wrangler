@@ -86,10 +86,11 @@ import { openDiffPanel, toggleDiffPanel, closeDiffPanel, isDiffPanelOpen, diffPa
 import { openUsagePanel, onUsage } from './usage.js';
 import { initSearchView, onEnterSearchView, onSearchResults, onSearchStatus, onAdopted, onAdoptFailed, clearSearch, refreshSearchTaskFilter } from './search.js';
 import { CODEX_POLICY_FALLBACK, syncCodexPolicyControls, fillCodexPolicyControls, readCodexPolicyControls } from './codex-policy-field.js';
-import { initSettings, flashSettingsSaved, getSetting, migrateLegacySettings, LEGACY_SERVER_SETTING_IDS, setExtensionDefs, setRuntimeOptions, setBackgroundModelOptions, EXT_SETTING_PREFIX, openSettings, refreshThemeRows, refreshDeckSettings, OWN_DECK } from './settings.js';
+import { initSettings, flashSettingsSaved, getSetting, setSetting, migrateLegacySettings, LEGACY_SERVER_SETTING_IDS, setExtensionDefs, setRuntimeOptions, setBackgroundModelOptions, EXT_SETTING_PREFIX, openSettings, refreshThemeRows, refreshDeckSettings, OWN_DECK } from './settings.js';
 import { CODEX_DEFAULT_SETTINGS, deckSettingValue, deckSettingFrame, settingsDeckChoices, startupChoices } from './deck-settings.js';
 import { createDeckSettingsPanels } from './deck-settings-panels.js';
 import { mountOutsideClientsPanel } from './outside-clients-panel.js';
+import { mountCardChipsPanel } from './card-chips-panel.js';
 import { sidebarWidthFromDrag, gridWidthFromSidebarDrag } from './sidebar-side.js';
 import { initChatView } from './chat-view.js';
 import { createTerminalImagePaste } from './terminal-image-paste.js';
@@ -2195,6 +2196,14 @@ function flashPr(url) {
   setTimeout(() => { flashingPr.delete(url); renderGrid(); }, 4000);
 }
 
+// What the board's cards hide: the user's Settings › Card chips choice plus
+// every extension's hideChips() veto.
+function boardHiddenChips() {
+  const hidden = slots.hiddenChips();
+  for (const key of getSetting('hiddenCardChips') || []) hidden.add(key);
+  return hidden;
+}
+
 // The view-state bundle the pure card/tile builders in ./cards.js read. app.js
 // owns these singletons (selection, flash sets, collapse set) and the derived-
 // status helpers; cardCtx() snapshots them for a render pass.
@@ -2210,7 +2219,7 @@ function cardCtx() {
     costCeiling: (s) => slots.costCeiling(s, latestGraph),
     linkChip: (l) => slots.linkChip(l, latestGraph, extApi),
     taskButtons: (tileKey) => slots.taskButtons(taskSubject(tileKey), latestGraph, extApi),
-    hiddenChips: slots.hiddenChips(),
+    hiddenChips: boardHiddenChips(),
   };
 }
 
@@ -7918,6 +7927,17 @@ initSettings({
     if (id === 'terminalSide') applyTerminalSide(value);
     else if (id === 'toastPosition') setToastPosition(value);
     else if (LEGACY_SERVER_SETTING_IDS.includes(id) && latestGraph) applyGraph(latestGraph);
+    else if (id === 'hiddenCardChips') renderGrid();
+  },
+  cardChips: {
+    mount: (host) => mountCardChipsPanel(host, {
+      chips: () => [...CORE_CHIPS, ...slots.chipContributions()],
+      hidden: () => getSetting('hiddenCardChips') || [],
+      setHidden: (keys) => setSetting('hiddenCardChips', keys),
+      // The union, as the board draws it, so a chip an extension hides is gone
+      // from the sample too.
+      renderSample: (el) => renderSampleCard(el, null, boardHiddenChips()),
+    }),
   },
   appearance: {
     themeRowsHtml: renderThemeRows,
