@@ -23,6 +23,7 @@ test('each registered setting appears in exactly one tab', () => {
     'terminalSide',
     'toastPosition',
     'notificationSnoozeMinutes',
+    'hiddenCardChips',
     'subagentsExpandedByDefault',
     'childFullViewByDefault',
     'chatViewDefault',
@@ -238,4 +239,26 @@ test('migrateLegacySettings ignores a missing or non-boolean legacy value', () =
   assert.deepEqual(migrateLegacySettings(undefined, storage), []);
   assert.deepEqual(migrateLegacySettings({ chatViewDefault: 'yes' }, storage), []);
   assert.equal(storage.data.size, 0);
+});
+
+test('Card chips defaults to hiding nothing and keeps the hidden list across reloads', async (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = memoryStorage();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  assert.deepEqual(getSetting('hiddenCardChips'), []);
+  assert.ok(SETTINGS_TABS.find((tab) => tab.id === 'appearance').settingIds.includes('hiddenCardChips'));
+  assert.ok(BOARD_TABS.find((tab) => tab.id === 'appearance').settingIds.includes('hiddenCardChips'));
+  setSetting('hiddenCardChips', ['core:tokens', 'core:model']);
+  const reloaded = await import('./settings.js?card-chips-reload');
+  assert.deepEqual(reloaded.getSetting('hiddenCardChips'), ['core:tokens', 'core:model']);
+  for (const bad of ['not json', '{"a":1}', '[1,2]']) {
+    storage.setItem('cm-setting-hiddenCardChips', bad);
+    assert.deepEqual(getSetting('hiddenCardChips'), [], `${bad} falls back to showing every chip`);
+  }
+  getSetting('hiddenCardChips').push('core:age');
+  assert.deepEqual(getSetting('hiddenCardChips'), [], 'the default is never shared');
 });

@@ -487,6 +487,9 @@ Worktree and devcontainer cleanup is withheld while another session uses the dir
 **Settings** has Appearance, Decks, Sessions, Automation, Extensions, Shortcuts and Updates tabs, covering:
 
 - Theme, terminal side, notification position, terminal font size, and chat font size.
+- **Card chips**: one checkbox per chip on a board session card (age, cost, model, tokens and the
+  rest, plus pills extensions add), beside a live sample card. An unticked chip is hidden from every
+  board card in this browser; the session panel and task tiles still show every chip.
 - The decks this board shows, with each one's name, colour and connection (see
   [Add a deck to the board](#add-a-deck-to-the-board)).
 - Child-card and Chat defaults, the default folder for new sessions, and the Codex sandbox and approval

@@ -2139,7 +2139,8 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   disclosed in the consent dialog, but lives in `CLIENT_CAPABILITIES`, disjoint
   from `CAPABILITIES`, and `buildHostApi` skips it — there is no façade key. The
   `cards` key is always on the client api; every call THROWS without the grant.
-  The board hides the **union** of every extension's `hideChips` set; a
+  The board hides the **union** of every extension's `hideChips` set and the
+  user's Settings › Appearance › Card chips choice; a
   `removeExtension` (disable, uninstall, failed load) clears that extension's
   set and redraws, so its chips come back. A hidden core chip is still rendered
   with `hidden` (`ctx.hiddenChips`); a hidden pill is simply not mounted in that
