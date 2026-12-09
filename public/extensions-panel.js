@@ -1208,3 +1208,51 @@ export function progressText(phase, extra = {}) {
 // falls back to `Installed <id>. ${RESTART_NOTE}` for as long as that is set —
 // rather than the progress phase, so fading this line takes the button with it.
 export const TRANSIENT_PROGRESS_PHASES = new Set(['cancelled', 'failed', 'done']);
+
+// Which install attempt (tempId) this tab's consent modal is open for, and
+// which attempts are settled. A disclosure can arrive late — the answer to a
+// query that raced a decision made on the same or another socket — so a settled
+// attempt is remembered and never offered again; only the open one is
+// forgotten-and-retired when its modal closes.
+//
+// An answer sent from this tab is only SUBMITTED until the server confirms it
+// with a progress frame: the socket may have dropped before it was delivered, so
+// a reconnect forgets submissions and an attempt the server still holds is
+// offered again. On one connection a submitted attempt is never reopened, since
+// the server handles that socket's frames in order and the answer is ahead.
+export function createConsentTracker() {
+  let open = '';
+  const retired = new Set();
+  const submitted = new Set();
+  return {
+    get open() { return open; },
+    accepts: (tempId) => !tempId || (tempId !== open && !retired.has(tempId) && !submitted.has(tempId)),
+    opened(tempId) { open = tempId || ''; },
+    retire(tempId) {
+      if (!tempId) return;
+      retired.add(tempId);
+      if (tempId === open) open = '';
+    },
+    // The modal closed with an answer: `sent` when it went out on the socket,
+    // otherwise nothing was submitted and the attempt is still offerable.
+    answered(tempId, sent) {
+      if (tempId === open) open = '';
+      if (tempId && sent) submitted.add(tempId);
+    },
+    reconnected() { submitted.clear(); },
+    // A `disclosed` this tab has not been shown is asked for ('query'): the
+    // disclosure itself went only to the socket that started the install. Any
+    // later phase settles the attempt, and closes its modal here ('close').
+    progress(msg) {
+      if (!msg?.tempId) return null;
+      if (msg.phase === 'disclosed') return msg.tempId === open || retired.has(msg.tempId) ? null : 'query';
+      const wasOpen = msg.tempId === open;
+      retired.add(msg.tempId);
+      return wasOpen ? 'close' : null;
+    },
+    // The server says nothing awaits a decision. That settles the modal that
+    // was open when the query was SENT, if it still is; one opened since is a
+    // newer attempt the answer predates.
+    nothingPending: (openAtSend) => (Boolean(openAtSend) && openAtSend === open ? 'close' : null),
+  };
+}

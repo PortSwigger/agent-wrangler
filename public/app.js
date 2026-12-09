@@ -48,7 +48,7 @@ import { createRailButtons } from './rail-buttons.js';
 import { MODEL_FRONT } from './model-front-api.js';
 import { createClientExtensionLoader } from './extensions.js';
 import { updatePanelEl, restartPanelEl, shouldReloadForVersion, updateAvailable, rolledBackText, updateToastText, outdatedExtensions, extUpdateKeys, extUpdateIsNew, extUpdateToastText, extUpdatesEl, extUpdateStatusFor } from './update-panel.js';
-import { extensionsPanelEl, extensionSettingRowsEl, commitFocusedField, focusedFieldState, restoreFocusedField, consentBodyEl, consentButtonLabels, progressText, uninstallBodyText, AUTO_UPDATE_WARNING, TRANSIENT_PROGRESS_PHASES, RESTART_NOTE as EXT_RESTART_NOTE, AUTO_RESTART_NOTE as EXT_AUTO_RESTART_NOTE, UNINSTALL_RESTART_NOTE as EXT_UNINSTALL_RESTART_NOTE } from './extensions-panel.js';
+import { extensionsPanelEl, extensionSettingRowsEl, commitFocusedField, focusedFieldState, restoreFocusedField, consentBodyEl, consentButtonLabels, progressText, uninstallBodyText, AUTO_UPDATE_WARNING, TRANSIENT_PROGRESS_PHASES, createConsentTracker, RESTART_NOTE as EXT_RESTART_NOTE, AUTO_RESTART_NOTE as EXT_AUTO_RESTART_NOTE, UNINSTALL_RESTART_NOTE as EXT_UNINSTALL_RESTART_NOTE } from './extensions-panel.js';
 import { HINT_CHARS, hintLabels } from './hints.js';
 import { currentModelValue } from './model-menu.js';
 import {
@@ -7368,6 +7368,44 @@ let extChecking = false;
 let extInstallProgress = '';
 let extInstallPhase = '';
 let extInstallBusy = false;
+// The attempt the consent modal is open for, and how to close it without
+// answering: one dialog at a time, and a disclosure offered twice (the reply and
+// a reconnect's re-query) must not stack a second set of listeners.
+const extConsent = createConsentTracker();
+let closeExtConsent = null;
+// Bumped by every install this tab starts, so a pending query's answer, which
+// predates that install, cannot clear its busy state.
+let extInstallGen = 0;
+const beginExtInstall = (frame) => {
+  extInstallGen += 1;
+  extInstallBusy = true;
+  extInstallPhase = 'cloning';
+  extInstallProgress = progressText('cloning');
+  send(frame);
+  remountExtensions();
+};
+// Asks the server for a disclosure still awaiting a decision: its first copy
+// went only to the socket that asked, which a reload or a dropped connection
+// loses. "Nothing pending" closes a modal left open for an attempt settled
+// while this tab was away (another tab answered, or the server restarted), and
+// with nothing running either, the install this tab was waiting on is over.
+function queryExtInstallPending() {
+  if (!deck.canSend('admin.ext-install-pending')) return;
+  const call = toActionCall({ type: 'ext-install-pending' });
+  const openAtSend = extConsent.open;
+  const genAtSend = extInstallGen;
+  deck.act(call.action, call).then((r) => {
+    const data = r?.ok ? r.data : null;
+    if (data?.type === 'ext-install-disclosure') { openExtConsent(data); return; }
+    if (data?.type !== 'ext-install-pending' || data.tempId) return;
+    if (extConsent.nothingPending(openAtSend) === 'close') closeExtConsent?.();
+    if (!data.running && genAtSend === extInstallGen && extInstallBusy && !extConsent.open) {
+      extInstallBusy = false;
+      if (!TRANSIENT_PROGRESS_PHASES.has(extInstallPhase)) { extInstallPhase = ''; extInstallProgress = ''; }
+    }
+    remountExtensions();
+  });
+}
 let extRestarting = false;
 // Ids uninstalled in THIS process. The server's extension list is a boot
 // snapshot, so an uninstalled extension keeps appearing until the restart
@@ -7618,7 +7656,7 @@ const searchExtBrowse = () => { extBrowse = { loading: true, repos: extBrowse?.r
 // The detail pane's settings.panel host, torn down before every remount.
 let extSettingsPanelHost = null;
 
-const startExtUpdate = (entry) => { extInstallBusy = true; extInstallPhase = 'cloning'; extInstallProgress = progressText('cloning'); send({ type: 'ext-install', url: entry.origin }); remountExtensions(); };
+const startExtUpdate = (entry) => beginExtInstall({ type: 'ext-install', url: entry.origin });
 
 const restartForExtensions = () => { extRestarting = true; send({ type: 'restart-server' }); remountExtensions(); remountUpdatePanel(); };
 
@@ -7683,6 +7721,7 @@ function openExtensionsPanel(host) {
   extAddMode = 'browse';
   if (!extBrowse) searchExtBrowse();
   mountExtensionsPanel(host);
+  queryExtInstallPending();
 }
 
 function mountExtensionsPanel(host) {
@@ -7724,7 +7763,7 @@ function mountExtensionsPanel(host) {
     },
     onAdd: () => { extAdding = true; if (!extBrowse) searchExtBrowse(); remountExtensions(); },
     onBrowse: () => { searchExtBrowse(); remountExtensions(); },
-    onInstall: (url, ref) => { extInstallBusy = true; extInstallPhase = 'cloning'; extInstallProgress = progressText('cloning'); send({ type: 'ext-install', url, ...(ref ? { ref } : {}) }); remountExtensions(); },
+    onInstall: (url, ref) => beginExtInstall({ type: 'ext-install', url, ...(ref ? { ref } : {}) }),
     // An update IS an install against the recorded origin — same frame, same
     // consent modal, same handler. There is deliberately no separate path.
     onUpdate: (entry) => { extUpdateQueue = []; extRestartAfterUpdates = false; startExtUpdate(entry); },
@@ -7762,6 +7801,12 @@ function mountExtensionsPanel(host) {
 // by the click that asked for it: nothing may be approved before Agent Wrangler
 // has actually read the manifest and lockfile it is describing.
 function openExtConsent(payload) {
+  if (!extConsent.accepts(payload.tempId)) return;
+  closeExtConsent?.();
+  extInstallBusy = true;
+  extInstallPhase = 'disclosed';
+  extInstallProgress = progressText('disclosed');
+  remountExtensions();
   const modal = document.getElementById('ext-consent-modal');
   const body = document.getElementById('ext-consent-body');
   document.getElementById('ext-consent-title').textContent = payload.update ? 'Update extension' : 'Install extension';
@@ -7779,15 +7824,22 @@ function openExtConsent(payload) {
   if (labels.later) later.textContent = labels.later;
   modal.classList.remove('hidden');
   cancel.focus();
-  const done = (approve, restart = false) => {
+  const detach = () => {
     modal.classList.add('hidden');
     ok.removeEventListener('click', onOk);
     later.removeEventListener('click', onLater);
     cancel.removeEventListener('click', onCancel);
     modal.removeEventListener('keydown', onKey);
     modal.removeEventListener('mousedown', onBackdrop);
+    closeExtConsent = null;
+  };
+  // Closed without answering: the attempt was settled elsewhere or superseded.
+  const close = () => { detach(); extConsent.retire(payload.tempId); };
+  const done = (approve, restart = false) => {
+    detach();
     extRestartOnDone = restart;
-    send({ type: 'ext-consent', tempId: payload.tempId, approve, ...(approve && (payload.downgrade || payload.requiresDowngradeConfirmation) ? { allowDowngrade: true } : {}) });
+    const sent = send({ type: 'ext-consent', tempId: payload.tempId, approve, ...(approve && (payload.downgrade || payload.requiresDowngradeConfirmation) ? { allowDowngrade: true } : {}) });
+    extConsent.answered(payload.tempId, sent);
   };
   const onOk = () => done(true, Boolean(labels.later));
   const onLater = () => done(true);
@@ -7801,6 +7853,8 @@ function openExtConsent(payload) {
   cancel.addEventListener('click', onCancel);
   modal.addEventListener('keydown', onKey);
   modal.addEventListener('mousedown', onBackdrop);
+  extConsent.opened(payload.tempId);
+  closeExtConsent = close;
 }
 
 // Settings' deck picker names a deck by its deck list entry id; any deck but
@@ -8484,6 +8538,8 @@ function onDeckMessage(msg) {
     extPendingRemoval.clear();
     extPendingInstall = '';
     remountExtensions();
+    extConsent.reconnected();
+    queryExtInstallPending();
     // canRestart decides whether the restart banner offers its button.
     if (restartPendingExts.length) syncStandingBanner();
   }
@@ -8508,6 +8564,9 @@ function onDeckMessage(msg) {
   // the same install follows it) and the terminal phases are ALSO replied, so
   // the modal never depends on a broadcast it might have missed.
   else if (msg.type === 'ext-install-progress') {
+    const consent = extConsent.progress(msg);
+    if (consent === 'query') queryExtInstallPending();
+    else if (consent === 'close') closeExtConsent?.();
     extInstallProgress = progressText(msg.phase, msg);
     extInstallPhase = msg.phase;
     if (msg.phase === 'failed' || msg.phase === 'cancelled' || msg.phase === 'done') extInstallBusy = false;

@@ -828,6 +828,29 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   install any more). A clone or `npm ci` in flight must keep refusing however long it
   has taken — both are already bounded by their own `execFile` timeout — which is why
   age alone is the wrong test.
+- **A disclosure lost with its socket is offered again, by attempt.** The
+  `ext-install-disclosure` reply goes only to the socket that sent `ext-install`, so a
+  board that reloaded or reconnected during the clone never got it. The `disclosed`
+  progress broadcast carries the attempt's `tempId`, and `ext-install-pending` re-sends
+  the stored disclosure unchanged (or `{ type: 'ext-install-pending', tempId: null,
+  running }` when nothing awaits a decision, or the attempt has passed its TTL —
+  offering it again never extends the TTL, which runs from the disclosure; `running`
+  says whether a clone or `npm ci` is still in flight — approving clears
+  `awaitingConsent`, so an install past its decision is never reclaimed). The board asks on
+  every connect, when Settings › Extensions opens, and on a `disclosed` it has not
+  shown; it keeps one consent modal per `tempId`. Every later progress phase of the
+  attempt (`installing`, `cancelled`, `failed`, `done`) carries the `tempId` and
+  settles it: the modal closes in any other tab, and the board never shows that
+  attempt again, since a query's answer can arrive after a decision made on the same
+  socket. An answer sent from the board counts only as submitted until that progress
+  confirms it: a reconnect forgets it, so an attempt whose answer never arrived is
+  offered again. A "nothing pending" answer closes the modal that was open when that
+  query was sent (another tab answered while this one was away, or the server
+  restarted), and with `running: false` it also ends the board's wait for an install
+  it started — unless it started another since the query went out. An `ext-install` for the same
+  repository and `ref` while it awaits consent (a trailing `.git` or slash ignored)
+  re-sends the pending disclosure instead of refusing or cloning again; any other
+  install is refused until it is answered or reclaimed.
 - **The external-manifest import scan is a CORRECTNESS rule, not a security one.**
   `FORBIDDEN_IMPORTS` (`extensions/external.js`, imported by `index.test.js` so the
   runtime scanner and the test cannot drift) is **trivially bypassed by

@@ -80,6 +80,7 @@ export const CORE_ACTIONS = {
   'extension-enabled': 'admin.extension-enabled',
   'ext-setting-set': 'admin.ext-setting-set',
   'ext-install': 'admin.ext-install',
+  'ext-install-pending': 'admin.ext-install-pending',
   'ext-consent': 'admin.ext-consent',
   'ext-uninstall': 'admin.ext-uninstall',
   'ext-check-updates': 'admin.ext-check-updates',

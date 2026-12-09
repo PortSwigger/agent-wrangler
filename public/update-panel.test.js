@@ -185,7 +185,7 @@ test('reconnecting after a restart re-enables the Updates restart button', async
     updateStatus: null, updateError: '', updateUnavailable: null,
     updatePanelEl: () => null, extUpdatesEl: () => null, extBgUpdates: null, autoUpdate: 'off',
     noteRestartStatus() {}, noteCodeVersion() {}, applyUpdateStatus() {}, applyExtUpdateStatus() {}, noteRolledBack() {},
-    remountExtensions() {}, extPendingRemoval: new Set(), restartPendingExts: [], syncStandingBanner() {},
+    remountExtensions() {}, queryExtInstallPending() {}, extConsent: { reconnected() {} }, extPendingRemoval: new Set(), restartPendingExts: [], syncStandingBanner() {},
     msg: { type: 'config', canRestart: true },
   };
   vm.runInNewContext(`${functionSource('mountUpdatePanel')}

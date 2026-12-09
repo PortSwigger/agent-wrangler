@@ -114,6 +114,36 @@ function rmQuiet(dir) {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* nothing left to do about it */ }
 }
 
+// Two spellings of one repository — the search card's clone URL and a pasted
+// one — differ by a trailing `.git` or slash, and are still the same install.
+// Case is NOT folded: paths are case-sensitive on many hosts, and the re-sent
+// disclosure does not name the URL, so a near miss would show the wrong repo.
+function sameSource(lock, url, ref) {
+  const norm = (u) => String(u || '').replace(/\/+$/, '').replace(/\.git$/i, '');
+  const staged = lock.tempId ? pending.get(lock.tempId) : null;
+  return Boolean(staged) && norm(staged.url) === norm(url) && (staged.ref ?? null) === (ref ?? null);
+}
+
+// The disclosure still awaiting a decision, exactly as it was first built, or
+// null. Re-sending it is how a board that lost the first one — its socket
+// dropped during the clone, or it was reloaded — gets the dialog back, so the
+// decision is never stranded behind a lock nobody can answer.
+// The TTL runs from the disclosure and is NOT renewed by offering it again: a
+// board that keeps reconnecting or reopening Settings must not keep an
+// unanswered install holding the lock for ever. An expired one is not offered;
+// the next install reclaims it.
+function pendingDisclosure() {
+  if (!busy?.awaitingConsent || reclaimable(busy)) return null;
+  return pending.get(busy.tempId)?.disclosure || null;
+}
+
+function reofferPending(ctx) {
+  const disclosure = pendingDisclosure();
+  if (!disclosure) return false;
+  ctx.reply(disclosure);
+  return true;
+}
+
 function reclaimable(lock) {
   return Boolean(lock.awaitingConsent) && Date.now() - lock.since > PENDING_CONSENT_TTL_MS;
 }
@@ -213,10 +243,10 @@ function engineMismatch(range) {
 // the update button was) rather than a thrown error toast. The `failed` phase
 // is still broadcast, because it is what releases the lock and moves "Update
 // all" on to the next one. Every caller has already removed its staging dir.
-function refuseIncompatible(ctx, { id, label, range, reason }) {
+function refuseIncompatible(ctx, { id, label, range, reason, tempId }) {
   const update = Boolean(recordFor(id));
   const message = `${label || id} ${reason}. ${update ? 'The installed version was left as it is.' : 'Nothing was installed.'}`;
-  progress(ctx, 'failed', { id, message });
+  progress(ctx, 'failed', { id, ...(tempId ? { tempId } : {}), message });
   ctx.reply({ type: 'ext-install-incompatible', id, update, range, hostVersion: HOST_API_VERSION, message });
 }
 
@@ -311,12 +341,16 @@ export const extInstallHandler = {
   type: 'ext-install',
   async handler(msg, ctx) {
     assertExtensionInstallsOn();
+    const url = assertAllowedUrl(String(msg.url || '').trim());
+    const ref = msg.ref === undefined ? undefined : assertExactRef(msg.ref);
     if (busy && !reclaimable(busy)) {
+      // Asking again for the install already waiting on a decision is asking
+      // for that decision back, not for a second clone.
+      if (busy.awaitingConsent && sameSource(busy, url, ref) && reofferPending(ctx)) return;
+      if (busy.awaitingConsent) throw new Error(`Another extension install (${busy.url}) is waiting for your confirmation. Answer or cancel it in Settings › Extensions, then try again.`);
       throw new Error(`An extension install is already running (${busy.url}). Wait for it to finish and try again.`);
     }
     if (busy) reclaim(busy);
-    const url = assertAllowedUrl(String(msg.url || '').trim());
-    const ref = msg.ref === undefined ? undefined : assertExactRef(msg.ref);
     busy = { url, since: Date.now(), tempId: null, awaitingConsent: false };
     const tempId = crypto.randomBytes(8).toString('hex');
     busy.tempId = tempId;
@@ -384,13 +418,16 @@ export const extInstallHandler = {
         ...(existing ? updateDiff(existing, declared, deps) : { update: false, reconsentNeeded: true }),
         ...(history ? { commits: history.commits, commitsTruncated: history.truncated } : {}),
       };
-      pending.set(tempId, { url, sha, declared, deps, dir, branch, ref, requiresDowngradeConfirmation });
+      pending.set(tempId, { url, sha, declared, deps, dir, branch, ref, requiresDowngradeConfirmation, disclosure: reply });
       busy.awaitingConsent = true;
       busy.since = Date.now();
       // The lock is HELD across the human's decision, deliberately: the staging
       // dir is what a second install would collide with, and it lives until
       // consent resolves. Released by ext-consent, or by the failure path here.
-      progress(ctx, 'disclosed', { id: declared.id });
+      // The reply below goes only to the socket that asked, so the broadcast
+      // carries the tempId: a board that reconnected during the clone asks for
+      // the disclosure with ext-install-pending.
+      progress(ctx, 'disclosed', { id: declared.id, tempId });
       ctx.reply(reply);
     } catch (err) {
       rmQuiet(dir);
@@ -402,6 +439,17 @@ export const extInstallHandler = {
   },
 };
 
+export const extInstallPendingHandler = {
+  type: 'ext-install-pending',
+  async handler(msg, ctx) {
+    if (reofferPending(ctx)) return;
+    // `running`: a clone or `npm ci` is in flight, so a board that thinks an
+    // install is under way is right to keep waiting. Otherwise nothing is, and
+    // whatever it was waiting on finished while it was away.
+    ctx.reply({ type: 'ext-install-pending', tempId: null, running: Boolean(busy && !busy.awaitingConsent) });
+  },
+};
+
 export const extConsentHandler = {
   type: 'ext-consent',
   async handler(msg, ctx) {
@@ -409,16 +457,19 @@ export const extConsentHandler = {
     const staged = pending.get(msg.tempId);
     if (!staged) throw new Error('That install is no longer pending — start it again.');
     pending.delete(msg.tempId);
+    // Decided: from here the lock is an install in flight, which the TTL may
+    // never reclaim and a pending query reports as running.
+    if (busy?.tempId === msg.tempId) busy.awaitingConsent = false;
     const { url, sha, declared, deps, dir, branch, ref, requiresDowngradeConfirmation } = staged;
     try {
       if (!msg.approve) {
         rmQuiet(dir);
-        progress(ctx, 'cancelled', { id: declared.id });
+        progress(ctx, 'cancelled', { id: declared.id, tempId: msg.tempId });
         ctx.reply({ type: 'ext-install-done', id: declared.id, installed: false, cancelled: true });
         return;
       }
       if (requiresDowngradeConfirmation && msg.allowDowngrade !== true) throw new Error('This install needs explicit downgrade confirmation (allowDowngrade: true).');
-      progress(ctx, 'installing', { id: declared.id });
+      progress(ctx, 'installing', { id: declared.id, tempId: msg.tempId });
       await runners.npm(dir);
       // First point at which the manifest's imports resolve, and the first at
       // which running its code is consented to — so this is where the real
@@ -432,7 +483,7 @@ export const extConsentHandler = {
       const mismatch = engineMismatch(range);
       if (mismatch) {
         rmQuiet(dir);
-        refuseIncompatible(ctx, { id: declared.id, label: declared.label, range, reason: mismatch });
+        refuseIncompatible(ctx, { id: declared.id, label: declared.label, range, reason: mismatch, tempId: msg.tempId });
         return;
       }
       const generation = msg.tempId;
@@ -470,13 +521,13 @@ export const extConsentHandler = {
       log(`[agent-wrangler] extension ${manifest.id} installed from ${url}${branch ? ` (early-adopter branch ${branch} if present)` : ''} at ${sha.slice(0, 8)}`);
       if (registered) {
         const runningSha = ctx.ext.list.find((e) => e.id === manifest.id)?.provenance?.sha || '';
-        progress(ctx, 'done', { id: manifest.id, restartRequired: true });
+        progress(ctx, 'done', { id: manifest.id, tempId: msg.tempId, restartRequired: true });
         ctx.reply({ type: 'ext-install-done', id: manifest.id, installed: true, sha, installedSha: sha, runningSha, restartPending: sha !== runningSha, restartRequired: true });
         await ctx.rebuild();
         return;
       }
       const entry = await goLive(ctx, manifest.id, dest);
-      progress(ctx, 'done', { id: manifest.id });
+      progress(ctx, 'done', { id: manifest.id, tempId: msg.tempId });
       // `active: false` is the honest end state when config says this extension
       // is off — `defaultEnabled` absent or false, or a stale `extensions.<id>`
       // left behind by an earlier uninstall. It is registered and one toggle
@@ -487,7 +538,7 @@ export const extConsentHandler = {
       // On ANY failure at any point the staging dir goes — it is never left
       // behind for a later boot to find half-installed.
       rmQuiet(dir);
-      progress(ctx, 'failed', { id: declared.id, message: String(err?.message || err) });
+      progress(ctx, 'failed', { id: declared.id, tempId: msg.tempId, message: String(err?.message || err) });
       throw err;
     }
   },
