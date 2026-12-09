@@ -457,6 +457,9 @@ export const extConsentHandler = {
     const staged = pending.get(msg.tempId);
     if (!staged) throw new Error('That install is no longer pending — start it again.');
     pending.delete(msg.tempId);
+    // Decided: from here the lock is an install in flight, which the TTL may
+    // never reclaim and a pending query reports as running.
+    if (busy?.tempId === msg.tempId) busy.awaitingConsent = false;
     const { url, sha, declared, deps, dir, branch, ref, requiresDowngradeConfirmation } = staged;
     try {
       if (!msg.approve) {

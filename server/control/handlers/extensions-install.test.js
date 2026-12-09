@@ -519,6 +519,33 @@ test('offering a disclosure again does not extend its lifetime: once expired it 
   reset();
 });
 
+test('after approval the install is running: the query says so, and neither a retry nor the TTL can take the lock', async () => {
+  reset();
+  const c = ctx();
+  const disclosure = await disclose(c);
+  let release;
+  const npmGate = new Promise((resolve) => { release = resolve; });
+  _setInstallRunnersForTests({ clone: fakeClone(), head: async () => 'c'.repeat(40), npm: () => npmGate, relation: async () => 'upgrade', commits: async () => ({ commits: [], truncated: false }) });
+  const approving = extConsentHandler.handler({ type: 'ext-consent', tempId: disclosure.tempId, approve: true }, c);
+  const q = ctx();
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, q);
+  assert.deepEqual(q.calls.replies, [{ type: 'ext-install-pending', tempId: null, running: true }], 'npm ci is in flight');
+  await assert.rejects(extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, ctx()), /already running/);
+  _agePendingConsentForTests();
+  await assert.rejects(
+    extInstallHandler.handler({ type: 'ext-install', url: 'https://example.invalid/other.git' }, ctx()),
+    /already running/,
+    'a slow npm ci is not an abandoned disclosure',
+  );
+  release();
+  await approving;
+  assert.equal(reply(c, 'ext-install-done').installed, true);
+  const after = ctx();
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, after);
+  assert.deepEqual(after.calls.replies, [{ type: 'ext-install-pending', tempId: null, running: false }]);
+  reset();
+});
+
 test('retrying the same URL while it is still cloning is refused, and the query offers nothing', async () => {
   reset();
   const clone = gatedClone();

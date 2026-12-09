@@ -835,7 +835,8 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   the stored disclosure unchanged (or `{ type: 'ext-install-pending', tempId: null,
   running }` when nothing awaits a decision, or the attempt has passed its TTL —
   offering it again never extends the TTL, which runs from the disclosure; `running`
-  says whether a clone or `npm ci` is still in flight). The board asks on
+  says whether a clone or `npm ci` is still in flight — approving clears
+  `awaitingConsent`, so an install past its decision is never reclaimed). The board asks on
   every connect, when Settings › Extensions opens, and on a `disclosed` it has not
   shown; it keeps one consent modal per `tempId`. Every later progress phase of the
   attempt (`installing`, `cancelled`, `failed`, `done`) carries the `tempId` and
