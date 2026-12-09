@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extensionSettingRowsEl, extensionsPanelEl, consentBodyEl, consentButtonLabels, updateStatusText, progressText,
-  uninstallBodyText, TRANSIENT_PROGRESS_PHASES, TRUST_STATEMENT,
+  uninstallBodyText, TRANSIENT_PROGRESS_PHASES, TRUST_STATEMENT, consentProgressAction,
   commitFocusedField, focusedFieldState, restoreFocusedField, MAX_TEXTAREA_LENGTH, BROWSE_NOTICE, normalizeRepoUrl, updatedAgoText, AUTO_UPDATE_WARNING, INSTALLS_OFF_NOTE,
 } from './extensions-panel.js';
 import { MAX_TEXTAREA_LENGTH as SERVER_MAX_TEXTAREA_LENGTH } from '../server/extensions/setting-constraints.js';
@@ -1177,4 +1177,16 @@ test('install and update consent show dependency warnings as text', () => {
       assert.ok(texts(body).includes(warning));
     }
   });
+});
+
+test('consentProgressAction asks for a disclosure this tab has not shown, and closes one answered elsewhere', () => {
+  const t = 'a'.repeat(16);
+  assert.equal(consentProgressAction({ phase: 'disclosed', tempId: t }, ''), 'query', 'the reply went to a socket that dropped');
+  assert.equal(consentProgressAction({ phase: 'disclosed', tempId: t }, 'b'.repeat(16)), 'query', 'a newer attempt replaces a stale dialog');
+  assert.equal(consentProgressAction({ phase: 'disclosed', tempId: t }, t), null, 'already showing it');
+  for (const phase of ['installing', 'cancelled', 'failed']) {
+    assert.equal(consentProgressAction({ phase, tempId: t }, t), 'close', phase);
+    assert.equal(consentProgressAction({ phase, tempId: t }, ''), null, phase);
+  }
+  assert.equal(consentProgressAction({ phase: 'cloning' }, t), null, 'no attempt named');
 });

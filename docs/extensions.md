@@ -828,6 +828,18 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   install any more). A clone or `npm ci` in flight must keep refusing however long it
   has taken — both are already bounded by their own `execFile` timeout — which is why
   age alone is the wrong test.
+- **A disclosure lost with its socket is offered again, by attempt.** The
+  `ext-install-disclosure` reply goes only to the socket that sent `ext-install`, so a
+  board that reloaded or reconnected during the clone never got it. The `disclosed`
+  progress broadcast carries the attempt's `tempId`, and `ext-install-pending` re-sends
+  the stored disclosure unchanged (or `{ type: 'ext-install-pending', tempId: null }`
+  when nothing awaits a decision). The board asks on every connect, when Settings ›
+  Extensions opens, and on a `disclosed` it has not shown; it keeps one consent modal
+  per `tempId`, and closes it when the `installing`, `cancelled` or `failed` progress
+  for that `tempId` shows another tab answered. An `ext-install` for the same
+  repository and `ref` while it awaits consent (a trailing `.git` or slash ignored)
+  re-sends the pending disclosure instead of refusing or cloning again; any other
+  install is refused until it is answered or reclaimed.
 - **The external-manifest import scan is a CORRECTNESS rule, not a security one.**
   `FORBIDDEN_IMPORTS` (`extensions/external.js`, imported by `index.test.js` so the
   runtime scanner and the test cannot drift) is **trivially bypassed by

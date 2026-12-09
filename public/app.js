@@ -48,7 +48,7 @@ import { createRailButtons } from './rail-buttons.js';
 import { MODEL_FRONT } from './model-front-api.js';
 import { createClientExtensionLoader } from './extensions.js';
 import { updatePanelEl, restartPanelEl, shouldReloadForVersion, updateAvailable, rolledBackText, updateToastText, outdatedExtensions, extUpdateKeys, extUpdateIsNew, extUpdateToastText, extUpdatesEl, extUpdateStatusFor } from './update-panel.js';
-import { extensionsPanelEl, extensionSettingRowsEl, commitFocusedField, focusedFieldState, restoreFocusedField, consentBodyEl, consentButtonLabels, progressText, uninstallBodyText, AUTO_UPDATE_WARNING, TRANSIENT_PROGRESS_PHASES, RESTART_NOTE as EXT_RESTART_NOTE, AUTO_RESTART_NOTE as EXT_AUTO_RESTART_NOTE, UNINSTALL_RESTART_NOTE as EXT_UNINSTALL_RESTART_NOTE } from './extensions-panel.js';
+import { extensionsPanelEl, extensionSettingRowsEl, commitFocusedField, focusedFieldState, restoreFocusedField, consentBodyEl, consentButtonLabels, progressText, uninstallBodyText, AUTO_UPDATE_WARNING, TRANSIENT_PROGRESS_PHASES, consentProgressAction, RESTART_NOTE as EXT_RESTART_NOTE, AUTO_RESTART_NOTE as EXT_AUTO_RESTART_NOTE, UNINSTALL_RESTART_NOTE as EXT_UNINSTALL_RESTART_NOTE } from './extensions-panel.js';
 import { HINT_CHARS, hintLabels } from './hints.js';
 import { currentModelValue } from './model-menu.js';
 import {
@@ -7368,6 +7368,15 @@ let extChecking = false;
 let extInstallProgress = '';
 let extInstallPhase = '';
 let extInstallBusy = false;
+// The attempt the consent modal is open for, and how to close it without
+// answering: one dialog at a time, and a disclosure offered twice (the reply and
+// a reconnect's re-query) must not stack a second set of listeners.
+let extConsentTempId = '';
+let closeExtConsent = null;
+// Asks the server for a disclosure still awaiting a decision: its first copy
+// went only to the socket that asked, which a reload or a dropped connection
+// loses. The answer opens the modal through the ordinary disclosure branch.
+const queryExtInstallPending = () => { if (deck.canSend('admin.ext-install-pending')) send({ type: 'ext-install-pending' }); };
 let extRestarting = false;
 // Ids uninstalled in THIS process. The server's extension list is a boot
 // snapshot, so an uninstalled extension keeps appearing until the restart
@@ -7683,6 +7692,7 @@ function openExtensionsPanel(host) {
   extAddMode = 'browse';
   if (!extBrowse) searchExtBrowse();
   mountExtensionsPanel(host);
+  queryExtInstallPending();
 }
 
 function mountExtensionsPanel(host) {
@@ -7762,6 +7772,12 @@ function mountExtensionsPanel(host) {
 // by the click that asked for it: nothing may be approved before Agent Wrangler
 // has actually read the manifest and lockfile it is describing.
 function openExtConsent(payload) {
+  if (payload.tempId && payload.tempId === extConsentTempId) return;
+  closeExtConsent?.();
+  extInstallBusy = true;
+  extInstallPhase = 'disclosed';
+  extInstallProgress = progressText('disclosed');
+  remountExtensions();
   const modal = document.getElementById('ext-consent-modal');
   const body = document.getElementById('ext-consent-body');
   document.getElementById('ext-consent-title').textContent = payload.update ? 'Update extension' : 'Install extension';
@@ -7779,13 +7795,18 @@ function openExtConsent(payload) {
   if (labels.later) later.textContent = labels.later;
   modal.classList.remove('hidden');
   cancel.focus();
-  const done = (approve, restart = false) => {
+  const close = () => {
     modal.classList.add('hidden');
     ok.removeEventListener('click', onOk);
     later.removeEventListener('click', onLater);
     cancel.removeEventListener('click', onCancel);
     modal.removeEventListener('keydown', onKey);
     modal.removeEventListener('mousedown', onBackdrop);
+    extConsentTempId = '';
+    closeExtConsent = null;
+  };
+  const done = (approve, restart = false) => {
+    close();
     extRestartOnDone = restart;
     send({ type: 'ext-consent', tempId: payload.tempId, approve, ...(approve && (payload.downgrade || payload.requiresDowngradeConfirmation) ? { allowDowngrade: true } : {}) });
   };
@@ -7801,6 +7822,8 @@ function openExtConsent(payload) {
   cancel.addEventListener('click', onCancel);
   modal.addEventListener('keydown', onKey);
   modal.addEventListener('mousedown', onBackdrop);
+  extConsentTempId = payload.tempId || '';
+  closeExtConsent = close;
 }
 
 // Settings' deck picker names a deck by its deck list entry id; any deck but
@@ -8484,6 +8507,7 @@ function onDeckMessage(msg) {
     extPendingRemoval.clear();
     extPendingInstall = '';
     remountExtensions();
+    queryExtInstallPending();
     // canRestart decides whether the restart banner offers its button.
     if (restartPendingExts.length) syncStandingBanner();
   }
@@ -8508,6 +8532,9 @@ function onDeckMessage(msg) {
   // the same install follows it) and the terminal phases are ALSO replied, so
   // the modal never depends on a broadcast it might have missed.
   else if (msg.type === 'ext-install-progress') {
+    const consent = consentProgressAction(msg, extConsentTempId);
+    if (consent === 'query') queryExtInstallPending();
+    else if (consent === 'close') closeExtConsent?.();
     extInstallProgress = progressText(msg.phase, msg);
     extInstallPhase = msg.phase;
     if (msg.phase === 'failed' || msg.phase === 'cancelled' || msg.phase === 'done') extInstallBusy = false;

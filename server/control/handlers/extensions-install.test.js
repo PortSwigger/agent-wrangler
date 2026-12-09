@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createBoardServer } from '../../http-handler.js';
 import {
-  extInstallHandler, extConsentHandler, extUninstallHandler, extCheckUpdatesHandler,
+  extInstallHandler, extInstallPendingHandler, extConsentHandler, extUninstallHandler, extCheckUpdatesHandler,
   extSetAutoUpdateHandler, extSetEarlyAdopterHandler, autoUpdateExtension,
   _resetInstallLockForTests, _setInstallRunnersForTests, _agePendingConsentForTests,
 } from './extensions-install.js';
@@ -219,7 +219,7 @@ test('one install at a time: a second concurrent attempt is refused, not queued'
   await disclose(c);
   await assert.rejects(
     () => extInstallHandler.handler({ type: 'ext-install', url: 'https://example.invalid/other.git' }, c),
-    /already running/,
+    /waiting for your confirmation/,
   );
   reset();
 });
@@ -391,8 +391,8 @@ test('an abandoned consent is reclaimed rather than wedging every later install'
   const c = ctx();
   const abandoned = await disclose(c);
   await assert.rejects(
-    extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, ctx()),
-    /already running/,
+    extInstallHandler.handler({ type: 'ext-install', url: 'https://example.invalid/other.git' }, ctx()),
+    /waiting for your confirmation/,
   );
   _agePendingConsentForTests();
   const c2 = ctx();
@@ -400,6 +400,112 @@ test('an abandoned consent is reclaimed rather than wedging every later install'
   assert.notEqual(fresh.tempId, abandoned.tempId);
   // The abandoned staging dir went with the lock — only the live one is left.
   assert.deepEqual(fs.readdirSync(tmpDir()), [fresh.tempId]);
+});
+
+// A socket that dropped: every frame sent to it is lost. Broadcasts still reach
+// whichever board is connected now, which is what `board` collects.
+function droppedSocket(board) {
+  const c = ctx();
+  c.reply = () => {};
+  c.broadcast = (o) => board.calls.broadcasts.push(o);
+  return c;
+}
+
+// The clone runs until the test releases it, so the board can drop and
+// reconnect while it is still in flight.
+function gatedClone(opts = {}) {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const inner = fakeClone(opts);
+  let clones = 0;
+  _setInstallRunnersForTests({
+    clone: async (url, dest, o) => { clones += 1; await gate; return inner(url, dest, o); },
+    head: async () => 'c'.repeat(40), npm: async () => {}, relation: async () => 'upgrade', commits: async () => ({ commits: [], truncated: false }),
+  });
+  return { release, clones: () => clones };
+}
+
+async function dropDuringClone() {
+  const board = ctx();
+  const clone = gatedClone();
+  const started = extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, droppedSocket(board));
+  // Reconnected while the clone is still running: nothing to offer yet.
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, board);
+  assert.deepEqual(board.calls.replies, [{ type: 'ext-install-pending', tempId: null }]);
+  clone.release();
+  await started;
+  const disclosed = board.calls.broadcasts.find((b) => b.phase === 'disclosed');
+  assert.match(disclosed.tempId, /^[0-9a-f]{16}$/, 'the broadcast names the attempt, so the board knows to ask');
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, board);
+  const disclosure = reply(board, 'ext-install-disclosure');
+  assert.equal(disclosure.tempId, disclosed.tempId);
+  assert.equal(disclosure.id, 'notes');
+  assert.deepEqual(disclosure.capabilities, []);
+  return { board, disclosure, clone };
+}
+
+test('a disclosure lost to a dropped socket is offered again on reconnect, and approving it installs', async () => {
+  reset();
+  const { board, disclosure, clone } = await dropDuringClone();
+  await extConsentHandler.handler({ type: 'ext-consent', tempId: disclosure.tempId, approve: true }, board);
+  assert.equal(reply(board, 'ext-install-done').installed, true);
+  assert.ok(fs.existsSync(path.join(installedDir('notes', readProvenance().notes), 'index.js')));
+  assert.equal(board.calls.broadcasts.find((b) => b.phase === 'installing').tempId, disclosure.tempId, 'another tab can close its copy of the dialog');
+  assert.equal(clone.clones(), 1);
+  reset();
+});
+
+test('a disclosure lost to a dropped socket can be cancelled on reconnect, which frees the lock', async () => {
+  reset();
+  const { board, disclosure } = await dropDuringClone();
+  await extConsentHandler.handler({ type: 'ext-consent', tempId: disclosure.tempId, approve: false }, board);
+  assert.equal(reply(board, 'ext-install-done').cancelled, true);
+  assert.equal(board.calls.broadcasts.find((b) => b.phase === 'cancelled').tempId, disclosure.tempId);
+  assert.deepEqual(fs.readdirSync(tmpDir()), []);
+  assert.equal(readProvenance().notes, undefined);
+  const again = ctx();
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, again);
+  assert.deepEqual(again.calls.replies, [{ type: 'ext-install-pending', tempId: null }]);
+  assert.equal((await install(ctx())).id, 'notes', 'nothing is left holding the lock');
+  reset();
+});
+
+test('retrying the same URL while it awaits consent offers the pending disclosure instead of refusing', async () => {
+  reset();
+  const first = await disclose(ctx());
+  let clones = 0;
+  _setInstallRunnersForTests({ clone: async () => { clones += 1; } });
+  for (const url of [URL_NOTES, 'https://example.invalid/notes', 'https://example.invalid/notes/']) {
+    const retry = ctx();
+    await extInstallHandler.handler({ type: 'ext-install', url }, retry);
+    assert.equal(reply(retry, 'ext-install-disclosure').tempId, first.tempId, url);
+  }
+  assert.equal(clones, 0, 'nothing is cloned again');
+  await assert.rejects(
+    extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES, ref: 'v1.0.0' }, ctx()),
+    /waiting for your confirmation/,
+    'a different ref is a different install',
+  );
+  await assert.rejects(
+    extInstallHandler.handler({ type: 'ext-install', url: 'https://example.invalid/other.git' }, ctx()),
+    /waiting for your confirmation/,
+  );
+  assert.deepEqual(fs.readdirSync(tmpDir()), [first.tempId]);
+  reset();
+});
+
+test('retrying the same URL while it is still cloning is refused, and the query offers nothing', async () => {
+  reset();
+  const clone = gatedClone();
+  const started = extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, ctx());
+  await assert.rejects(extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, ctx()), /already running/);
+  const q = ctx();
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, q);
+  assert.equal(reply(q, 'ext-install-disclosure'), undefined);
+  clone.release();
+  await started;
+  assert.equal(clone.clones(), 1);
+  reset();
 });
 
 // An UPDATE keeps restart semantics deliberately: Node cannot unload the old

@@ -1208,3 +1208,14 @@ export function progressText(phase, extra = {}) {
 // falls back to `Installed <id>. ${RESTART_NOTE}` for as long as that is set —
 // rather than the progress phase, so fading this line takes the button with it.
 export const TRANSIENT_PROGRESS_PHASES = new Set(['cancelled', 'failed', 'done']);
+
+// What a progress frame naming an install attempt means for this tab's consent
+// modal, open for `openTempId` (or ''). A `disclosed` it has not been shown is
+// asked for ('query'): the disclosure itself went only to the socket that
+// started the install, which may have dropped. Any later phase for the open
+// attempt means it was answered elsewhere ('close').
+export function consentProgressAction(msg, openTempId) {
+  if (!msg?.tempId) return null;
+  if (msg.phase === 'disclosed') return msg.tempId === openTempId ? null : 'query';
+  return msg.tempId === openTempId ? 'close' : null;
+}
