@@ -429,9 +429,10 @@ async function dropDuringClone() {
   const board = ctx();
   const clone = gatedClone();
   const started = extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, droppedSocket(board));
-  // Reconnected while the clone is still running: nothing to offer yet.
+  // Reconnected while the clone is still running: nothing to offer yet, but
+  // the board is told an install is under way.
   await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, board);
-  assert.deepEqual(board.calls.replies, [{ type: 'ext-install-pending', tempId: null }]);
+  assert.deepEqual(board.calls.replies, [{ type: 'ext-install-pending', tempId: null, running: true }]);
   clone.release();
   await started;
   const disclosed = board.calls.broadcasts.find((b) => b.phase === 'disclosed');
@@ -466,7 +467,7 @@ test('a disclosure lost to a dropped socket can be cancelled on reconnect, which
   assert.equal(readProvenance().notes, undefined);
   const again = ctx();
   await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, again);
-  assert.deepEqual(again.calls.replies, [{ type: 'ext-install-pending', tempId: null }]);
+  assert.deepEqual(again.calls.replies, [{ type: 'ext-install-pending', tempId: null, running: false }]);
   assert.equal((await install(ctx())).id, 'notes', 'nothing is left holding the lock');
   reset();
 });
@@ -509,7 +510,7 @@ test('offering a disclosure again does not extend its lifetime: once expired it 
   _agePendingConsentForTests();
   const late = ctx();
   await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, late);
-  assert.deepEqual(late.calls.replies, [{ type: 'ext-install-pending', tempId: null }], 'reconnects and Settings opens cannot keep it alive');
+  assert.deepEqual(late.calls.replies, [{ type: 'ext-install-pending', tempId: null, running: false }], 'reconnects and Settings opens cannot keep it alive');
   const retry = ctx();
   await disclose(retry);
   const fresh = reply(retry, 'ext-install-disclosure');

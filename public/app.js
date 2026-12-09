@@ -7373,22 +7373,37 @@ let extInstallBusy = false;
 // a reconnect's re-query) must not stack a second set of listeners.
 const extConsent = createConsentTracker();
 let closeExtConsent = null;
+// Bumped by every install this tab starts, so a pending query's answer, which
+// predates that install, cannot clear its busy state.
+let extInstallGen = 0;
+const beginExtInstall = (frame) => {
+  extInstallGen += 1;
+  extInstallBusy = true;
+  extInstallPhase = 'cloning';
+  extInstallProgress = progressText('cloning');
+  send(frame);
+  remountExtensions();
+};
 // Asks the server for a disclosure still awaiting a decision: its first copy
 // went only to the socket that asked, which a reload or a dropped connection
 // loses. "Nothing pending" closes a modal left open for an attempt settled
-// while this tab was away (another tab answered, or the server restarted).
+// while this tab was away (another tab answered, or the server restarted), and
+// with nothing running either, the install this tab was waiting on is over.
 function queryExtInstallPending() {
   if (!deck.canSend('admin.ext-install-pending')) return;
   const call = toActionCall({ type: 'ext-install-pending' });
   const openAtSend = extConsent.open;
+  const genAtSend = extInstallGen;
   deck.act(call.action, call).then((r) => {
     const data = r?.ok ? r.data : null;
-    if (data?.type === 'ext-install-disclosure') openExtConsent(data);
-    else if (data?.type === 'ext-install-pending' && !data.tempId && extConsent.nothingPending(openAtSend) === 'close') {
-      closeExtConsent?.();
-      if (extInstallPhase === 'disclosed') { extInstallBusy = false; extInstallPhase = ''; extInstallProgress = ''; }
-      remountExtensions();
+    if (data?.type === 'ext-install-disclosure') { openExtConsent(data); return; }
+    if (data?.type !== 'ext-install-pending' || data.tempId) return;
+    if (extConsent.nothingPending(openAtSend) === 'close') closeExtConsent?.();
+    if (!data.running && genAtSend === extInstallGen && extInstallBusy && !extConsent.open) {
+      extInstallBusy = false;
+      if (!TRANSIENT_PROGRESS_PHASES.has(extInstallPhase)) { extInstallPhase = ''; extInstallProgress = ''; }
     }
+    remountExtensions();
   });
 }
 let extRestarting = false;
@@ -7641,7 +7656,7 @@ const searchExtBrowse = () => { extBrowse = { loading: true, repos: extBrowse?.r
 // The detail pane's settings.panel host, torn down before every remount.
 let extSettingsPanelHost = null;
 
-const startExtUpdate = (entry) => { extInstallBusy = true; extInstallPhase = 'cloning'; extInstallProgress = progressText('cloning'); send({ type: 'ext-install', url: entry.origin }); remountExtensions(); };
+const startExtUpdate = (entry) => beginExtInstall({ type: 'ext-install', url: entry.origin });
 
 const restartForExtensions = () => { extRestarting = true; send({ type: 'restart-server' }); remountExtensions(); remountUpdatePanel(); };
 
@@ -7748,7 +7763,7 @@ function mountExtensionsPanel(host) {
     },
     onAdd: () => { extAdding = true; if (!extBrowse) searchExtBrowse(); remountExtensions(); },
     onBrowse: () => { searchExtBrowse(); remountExtensions(); },
-    onInstall: (url, ref) => { extInstallBusy = true; extInstallPhase = 'cloning'; extInstallProgress = progressText('cloning'); send({ type: 'ext-install', url, ...(ref ? { ref } : {}) }); remountExtensions(); },
+    onInstall: (url, ref) => beginExtInstall({ type: 'ext-install', url, ...(ref ? { ref } : {}) }),
     // An update IS an install against the recorded origin — same frame, same
     // consent modal, same handler. There is deliberately no separate path.
     onUpdate: (entry) => { extUpdateQueue = []; extRestartAfterUpdates = false; startExtUpdate(entry); },
@@ -7809,20 +7824,22 @@ function openExtConsent(payload) {
   if (labels.later) later.textContent = labels.later;
   modal.classList.remove('hidden');
   cancel.focus();
-  const close = () => {
+  const detach = () => {
     modal.classList.add('hidden');
     ok.removeEventListener('click', onOk);
     later.removeEventListener('click', onLater);
     cancel.removeEventListener('click', onCancel);
     modal.removeEventListener('keydown', onKey);
     modal.removeEventListener('mousedown', onBackdrop);
-    extConsent.retire(payload.tempId);
     closeExtConsent = null;
   };
+  // Closed without answering: the attempt was settled elsewhere or superseded.
+  const close = () => { detach(); extConsent.retire(payload.tempId); };
   const done = (approve, restart = false) => {
-    close();
+    detach();
     extRestartOnDone = restart;
-    send({ type: 'ext-consent', tempId: payload.tempId, approve, ...(approve && (payload.downgrade || payload.requiresDowngradeConfirmation) ? { allowDowngrade: true } : {}) });
+    const sent = send({ type: 'ext-consent', tempId: payload.tempId, approve, ...(approve && (payload.downgrade || payload.requiresDowngradeConfirmation) ? { allowDowngrade: true } : {}) });
+    extConsent.answered(payload.tempId, sent);
   };
   const onOk = () => done(true, Boolean(labels.later));
   const onLater = () => done(true);
@@ -8521,6 +8538,7 @@ function onDeckMessage(msg) {
     extPendingRemoval.clear();
     extPendingInstall = '';
     remountExtensions();
+    extConsent.reconnected();
     queryExtInstallPending();
     // canRestart decides whether the restart banner offers its button.
     if (restartPendingExts.length) syncStandingBanner();

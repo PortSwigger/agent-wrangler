@@ -1218,6 +1218,25 @@ test('a disclosure arriving after its attempt was settled is never shown again',
   assert.equal(answered.accepts('b'.repeat(16)), true, 'a new attempt is still offered');
 });
 
+test('an answer is only submitted until the server confirms it, and a reconnect offers an undelivered one again', () => {
+  const t = 'a'.repeat(16);
+  const unsent = createConsentTracker();
+  unsent.opened(t);
+  unsent.answered(t, false);
+  assert.equal(unsent.open, '');
+  assert.equal(unsent.accepts(t), true, 'the socket was down: nothing was decided, so the attempt is still offered');
+  const sent = createConsentTracker();
+  sent.opened(t);
+  sent.answered(t, true);
+  assert.equal(sent.accepts(t), false, 'same connection: the answer is ahead of any late disclosure');
+  assert.equal(sent.progress({ phase: 'disclosed', tempId: t }), 'query', 'a broadcast cannot settle it either way, so asking is harmless');
+  sent.reconnected();
+  assert.equal(sent.accepts(t), true, 'delivery is uncertain after a drop; the server decides by offering it or not');
+  sent.progress({ phase: 'cancelled', tempId: t });
+  sent.reconnected();
+  assert.equal(sent.accepts(t), false, 'a confirmed decision survives reconnects');
+});
+
 test('"nothing pending" closes only the modal that was open when the query was sent', () => {
   const t = 'a'.repeat(16);
   const n = 'b'.repeat(16);
@@ -1301,4 +1320,65 @@ test('the consent modal is one dialog per attempt: a repeat is ignored, a new at
   assert.equal(api.openFor(), '');
   els['ext-consent-ok'].fire('click');
   assert.deepEqual(sent, [], 'its buttons no longer answer');
+
+  const e = 'e'.repeat(16);
+  sandbox.send = () => false;
+  api.open({ tempId: e, capabilities: [] });
+  els['ext-consent-ok'].fire('click');
+  assert.equal(modal.classList.contains('hidden'), true);
+  sandbox.send = (frame) => sent.push(JSON.parse(JSON.stringify(frame)));
+  api.open({ tempId: e, capabilities: [] });
+  assert.equal(api.openFor(), e, 'an answer that never left reopens when the server offers it again');
+  els['ext-consent-ok'].fire('click');
+  assert.deepEqual(sent, [{ type: 'ext-consent', tempId: e, approve: true }]);
+  api.open({ tempId: e, capabilities: [] });
+  assert.equal(modal.classList.contains('hidden'), true, 'submitted on this connection: a late disclosure stays closed');
+  extConsent.reconnected();
+  api.open({ tempId: e, capabilities: [] });
+  assert.equal(api.openFor(), e, 'after a drop the delivery is uncertain, so the server offering it again reopens it');
+});
+
+// queryExtInstallPending is run from app.js's source with a stand-in deck whose
+// answer the test controls, to check what an authoritative "nothing pending"
+// does to this tab's install state.
+test('a pending query that finds nothing running clears an install this tab was still waiting on', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const source = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function queryExtInstallPending(');
+  const fn = source.slice(start, source.indexOf('\n}\n', start) + 3);
+  const run = (state, { answer, startAnotherInstall = false, openModal = '' }) => {
+    let resolve;
+    const extConsent = createConsentTracker();
+    if (openModal) extConsent.opened(openModal);
+    const sandbox = {
+      extConsent,
+      TRANSIENT_PROGRESS_PHASES,
+      toActionCall: (frame) => ({ action: 'admin.ext-install-pending', frame }),
+      deck: { canSend: () => true, act: () => new Promise((r) => { resolve = r; }) },
+      openExtConsent() {},
+      remountExtensions() {},
+    };
+    vm.runInNewContext(`let extInstallBusy = ${state.busy}, extInstallPhase = ${JSON.stringify(state.phase)}, extInstallProgress = 'x', extInstallGen = 0;
+      let closeExtConsent = ${openModal ? `() => { extConsent.retire(${JSON.stringify(openModal)}); closeExtConsent = null; }` : 'null'};
+      ${fn}
+      globalThis.api = { query: queryExtInstallPending, begin: () => { extInstallGen += 1; extInstallBusy = true; extInstallPhase = 'cloning'; }, state: () => ({ busy: extInstallBusy, phase: extInstallPhase, open: extConsent.open }) };`, sandbox);
+    sandbox.api.query();
+    if (startAnotherInstall) sandbox.api.begin();
+    resolve({ ok: true, data: answer });
+    return new Promise((r) => setImmediate(() => r(JSON.parse(JSON.stringify(sandbox.api.state())))));
+  };
+  const none = { type: 'ext-install-pending', tempId: null, running: false };
+  const running = { type: 'ext-install-pending', tempId: null, running: true };
+  assert.deepEqual(await run({ busy: true, phase: 'cloning' }, { answer: none }), { busy: false, phase: '', open: '' },
+    'its disclosure was missed and another tab finished the install while this one was away');
+  assert.deepEqual(await run({ busy: true, phase: 'cloning' }, { answer: running }), { busy: true, phase: 'cloning', open: '' },
+    'the clone is still running');
+  assert.deepEqual(await run({ busy: true, phase: 'cloning' }, { answer: none, startAnotherInstall: true }), { busy: true, phase: 'cloning', open: '' },
+    'an answer from before this tab started a new install cannot clear it');
+  const t = 'a'.repeat(16);
+  assert.deepEqual(await run({ busy: true, phase: 'disclosed' }, { answer: none, openModal: t }), { busy: false, phase: '', open: '' },
+    'answered in another tab while this one was away');
+  assert.deepEqual(await run({ busy: true, phase: 'disclosed' }, { answer: running, openModal: t }), { busy: true, phase: 'disclosed', open: '' },
+    'approved elsewhere and still installing: the dialog goes, the wait stays');
 });

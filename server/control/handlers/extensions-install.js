@@ -443,7 +443,10 @@ export const extInstallPendingHandler = {
   type: 'ext-install-pending',
   async handler(msg, ctx) {
     if (reofferPending(ctx)) return;
-    ctx.reply({ type: 'ext-install-pending', tempId: null });
+    // `running`: a clone or `npm ci` is in flight, so a board that thinks an
+    // install is under way is right to keep waiting. Otherwise nothing is, and
+    // whatever it was waiting on finished while it was away.
+    ctx.reply({ type: 'ext-install-pending', tempId: null, running: Boolean(busy && !busy.awaitingConsent) });
   },
 };
 

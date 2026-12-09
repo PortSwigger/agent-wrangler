@@ -1214,18 +1214,32 @@ export const TRANSIENT_PROGRESS_PHASES = new Set(['cancelled', 'failed', 'done']
 // query that raced a decision made on the same or another socket — so a settled
 // attempt is remembered and never offered again; only the open one is
 // forgotten-and-retired when its modal closes.
+//
+// An answer sent from this tab is only SUBMITTED until the server confirms it
+// with a progress frame: the socket may have dropped before it was delivered, so
+// a reconnect forgets submissions and an attempt the server still holds is
+// offered again. On one connection a submitted attempt is never reopened, since
+// the server handles that socket's frames in order and the answer is ahead.
 export function createConsentTracker() {
   let open = '';
   const retired = new Set();
+  const submitted = new Set();
   return {
     get open() { return open; },
-    accepts: (tempId) => !tempId || (tempId !== open && !retired.has(tempId)),
+    accepts: (tempId) => !tempId || (tempId !== open && !retired.has(tempId) && !submitted.has(tempId)),
     opened(tempId) { open = tempId || ''; },
     retire(tempId) {
       if (!tempId) return;
       retired.add(tempId);
       if (tempId === open) open = '';
     },
+    // The modal closed with an answer: `sent` when it went out on the socket,
+    // otherwise nothing was submitted and the attempt is still offerable.
+    answered(tempId, sent) {
+      if (tempId === open) open = '';
+      if (tempId && sent) submitted.add(tempId);
+    },
+    reconnected() { submitted.clear(); },
     // A `disclosed` this tab has not been shown is asked for ('query'): the
     // disclosure itself went only to the socket that started the install. Any
     // later phase settles the attempt, and closes its modal here ('close').
