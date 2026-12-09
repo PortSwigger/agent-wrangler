@@ -66,15 +66,16 @@ export function createPrObservationPoller({ observations, fetchStatus = fetchPrO
     inFlight.set(url, pending);
     return pending;
   }
-  return async function* (links) {
+  return async function* (links, { eligible = () => true } = {}) {
     const byUrl = new Map();
     for (const link of links) {
       if (!byUrl.has(link.url)) byUrl.set(link.url, []);
       byUrl.get(link.url).push(link);
     }
     for (const [url, owners] of byUrl) {
+      if (!owners.some(eligible)) continue;
       const result = await fetch(url);
-      for (const link of owners) yield { ...link, ...result, previousUnresolvedCount: link.unresolvedCount };
+      for (const link of owners) if (eligible(link)) yield { ...link, ...result, previousUnresolvedCount: link.unresolvedCount };
     }
   };
 }

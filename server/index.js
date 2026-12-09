@@ -831,20 +831,35 @@ function announceAfterNudge(event) {
   };
 }
 
-async function runPrStatusSweep(only) {
-  const links = [
+function allPrLinks() {
+  return [
     ...taskStore.prLinks().map((l) => ({ ...l, scope: 'task' })),
     ...sessionManager.prLinks().map((l) => ({ ...l, scope: 'session' })),
-  ].filter((l) => !only || (l.scope === only.scope && l.ownerId === only.ownerId));
+  ];
+}
+
+function prOwnerLive({ scope, ownerId }) {
+  return !(scope === 'task' ? taskStore : sessionManager).isArchived(ownerId);
+}
+
+// Archived owners' links are skipped here and marked in the transition diffs
+// (notifier.js ARCHIVED), so they stay stored but are never polled or notified.
+// The sweep fetches one url at a time, so an owner archived mid-sweep is
+// re-checked before each fetch and again before its link is touched.
+async function runPrStatusSweep(only) {
+  const links = allPrLinks()
+    .filter((l) => !l.archived && (!only || (l.scope === only.scope && l.ownerId === only.ownerId)));
   let changed = false;
   const threadsByUrl = new Map();
+  const freshKeys = new Set();
+  const freshCountKeys = new Set();
   // The install-wide fallback for a session with no explicit autoFixPrChecks —
   // read once per sweep and shared by every pane-nudge decision below (the
   // merged/closed line here, plus all three transition loops), so one tick can't
   // gate two of them on different defaults.
   const fixPrDefault = autoFixPrChecksDefault();
-  for await (const { scope, ownerId, url, number, unresolvedCount, unresolvedThreads, previousUnresolvedCount, status: res, fetchedAt } of observePrLinks(links)) {
-    if (res == null) continue;
+  for await (const { scope, ownerId, url, number, unresolvedCount, unresolvedThreads, previousUnresolvedCount, status: res, fetchedAt } of observePrLinks(links, { eligible: prOwnerLive })) {
+    if (res == null || !prOwnerLive({ scope, ownerId })) continue;
     if (unresolvedThreads) threadsByUrl.set(url, unresolvedThreads);
     const store = scope === 'task' ? taskStore : sessionManager;
     // A merged/closed PR is dead: drop its link automatically (any pr link,
@@ -869,21 +884,21 @@ async function runPrStatusSweep(only) {
     }
     if (store.updateLinkStatus(ownerId, url, res.checkStatus, res.dirty, fetchedAt,
       unresolvedCount ?? previousUnresolvedCount, res.headSha)) changed = true;
+    freshKeys.add(`${scope}:${ownerId}:${url}`);
+    if (typeof unresolvedCount === 'number') freshCountKeys.add(`${scope}:${ownerId}:${url}`);
   }
   // Detect check-status transitions only on the full sweep (the on-attach fast
   // path skips other links, so its baseline would be incomplete and re-fire).
   if (!only) {
-    const current = [
-      ...taskStore.prLinks().map((l) => ({ ...l, scope: 'task' })),
-      ...sessionManager.prLinks().map((l) => ({ ...l, scope: 'session' })),
-    ].map((l) => ({ ...l, unresolvedThreads: threadsByUrl.get(l.url) }));
+    const current = allPrLinks()
+      .map((l) => ({ ...l, fresh: freshKeys.has(`${l.scope}:${l.ownerId}:${l.url}`), unresolvedThreads: threadsByUrl.get(l.url) }));
     // Collected so the unresolved-comment loop below can skip its OWN pane
     // nudge for any link that just got a checkStatus nudge this same tick (see
     // that loop for why: a "Request changes" review with inline comments fires
     // both diffs in the same sweep, and two unawaited deliverPrNudge calls to
     // one pane would interleave — the same hazard planCheckTransition's merge
     // branch already guards against for merge-vs-nudge).
-    const unresolvedEvents = diffUnresolvedComments(current);
+    const unresolvedEvents = diffUnresolvedComments(current.map((l) => ({ ...l, fresh: freshCountKeys.has(`${l.scope}:${l.ownerId}:${l.url}`) })));
     const unresolvedByKey = new Map(unresolvedEvents.map((ev) => [`${ev.scope}:${ev.ownerId}:${ev.url}`, ev]));
     const checkStatusKeys = new Set();
     for (const ev of diffCheckStatus(current)) {

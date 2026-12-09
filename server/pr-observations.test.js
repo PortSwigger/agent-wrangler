@@ -226,3 +226,18 @@ test('an unchanged successful fetch publishes recovery from a stale retained obs
   assert.equal(seen[0].fetchedAt, store.get(url).fetchedAt);
   assert.ok(Date.parse(seen[0].fetchedAt) > Date.parse('2026-11-15T12:03:00Z'));
 });
+
+test('an owner that stops being eligible mid-sweep is neither fetched nor yielded', async (t) => {
+  const { store } = setup(t);
+  const other = 'https://github.com/o/r/pull/2';
+  const fetched = [];
+  const archived = new Set();
+  const poll = createPrObservationPoller({ observations: store,
+    fetchStatus: async (u) => { fetched.push(u); archived.add('s2'); archived.add('t1'); return { status, error: null }; },
+    fetchUnresolved: async () => [],
+  });
+  const links = [{ url, scope: 'session', ownerId: 's1' }, { url, scope: 'task', ownerId: 't1' }, { url: other, scope: 'session', ownerId: 's2' }];
+  const out = await collect(poll(links, { eligible: (l) => !archived.has(l.ownerId) }));
+  assert.deepEqual(fetched, [url]);
+  assert.deepEqual(out.map((l) => l.ownerId), ['s1']);
+});

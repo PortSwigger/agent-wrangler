@@ -1270,13 +1270,15 @@ export class SessionManager {
   // Every pr link across all mapped sessions, as
   // { ownerId, url, number, checkStatus, headSha, dirty, unresolvedCount } —
   // number/checkStatus/headSha/dirty/unresolvedCount drive the transition
-  // notifiers; the poll loop's update path only reads url.
+  // notifiers; the poll loop's update path only reads url. An archived owner's
+  // links carry `archived: true`: the sweep keeps them stored but neither polls
+  // nor notifies them.
   prLinks() {
     const out = [];
     for (const [sessionId, entry] of this.map)
       for (const l of entry.links || [])
         if (l.type === 'pr' && l.url)
-          out.push({ ownerId: sessionId, url: l.url, number: l.number, checkStatus: l.checkStatus, headSha: l.headSha, dirty: l.dirty, unresolvedCount: l.unresolvedCount });
+          out.push({ ownerId: sessionId, url: l.url, number: l.number, checkStatus: l.checkStatus, headSha: l.headSha, dirty: l.dirty, unresolvedCount: l.unresolvedCount, ...(entry.archivedAt ? { archived: true } : {}) });
     return out;
   }
 

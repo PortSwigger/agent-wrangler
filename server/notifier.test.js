@@ -494,3 +494,79 @@ test('check-status notices carry excerpts only for a simultaneous unresolved-thr
   assert.deepEqual(diffUnresolvedComments([increased]), []);
   assert.doesNotMatch(prPaneNudge(laterCheck), /comment|untrusted/);
 });
+
+// Archived owners: their links are recorded as archived (never notified), and the
+// first fresh observation after a resume or restore re-baselines silently.
+test('archived links never notify, and a resumed owner re-baselines silently on its first fresh poll', () => {
+  const url = 'https://github.com/o/r/pull/533';
+  const opts = { ownerId: 'arch1', url, number: 533 };
+  diffCheckStatus([L('pending', opts)]);
+  diffDirty([D(false, opts)]);
+  diffUnresolvedComments([U(1, opts)]);
+
+  assert.deepEqual(diffCheckStatus([{ ...L('failing', opts), archived: true }]), []);
+  assert.deepEqual(diffDirty([{ ...D(true, opts), archived: true }]), []);
+  assert.deepEqual(diffUnresolvedComments([{ ...U(4, opts), archived: true }]), []);
+
+  assert.deepEqual(diffCheckStatus([L('failing', opts)]), [], 'resumed but not yet polled: still suppressed');
+  assert.deepEqual(diffDirty([D(true, opts)]), []);
+  assert.deepEqual(diffUnresolvedComments([U(4, opts)]), []);
+
+  assert.deepEqual(diffCheckStatus([{ ...L('failing', opts), fresh: true }]), [], 'first fresh poll re-baselines');
+  assert.deepEqual(diffDirty([{ ...D(true, opts), fresh: true }]), []);
+  assert.deepEqual(diffUnresolvedComments([{ ...U(5, opts), fresh: true }]), []);
+
+  assert.deepEqual(diffCheckStatus([{ ...L('failing', opts), fresh: true }]), []);
+  assert.deepEqual(diffDirty([{ ...D(true, opts), fresh: true }]), []);
+  assert.deepEqual(urls(diffCheckStatus([{ ...L('passing', { ...opts, headSha: 'sha-new' }), fresh: true }])), [`session:arch1:${url}`], 'later genuine transitions fire');
+  assert.equal(diffDirty([{ ...D(false, opts), fresh: true }]).length, 0);
+  assert.equal(diffDirty([{ ...D(true, opts), fresh: true }]).length, 1);
+  assert.equal(diffUnresolvedComments([{ ...U(7, opts), fresh: true }])[0].delta, 2);
+});
+
+test('a resumed owner whose first fresh poll has no head yet does not replay once the head arrives', () => {
+  const opts = { ownerId: 'arch2', url: 'https://github.com/o/r/pull/534', number: 534 };
+  diffCheckStatus([{ ...L('failing', opts), archived: true }]);
+  assert.deepEqual(diffCheckStatus([{ ...L('failing', { ...opts, headSha: null }), fresh: true }]), []);
+  assert.deepEqual(diffCheckStatus([{ ...L('failing', opts), fresh: true }]), []);
+});
+
+test('a resumed owner whose fresh poll has no unresolved count stays suppressed until one arrives', () => {
+  const opts = { ownerId: 'arch3', url: 'https://github.com/o/r/pull/535', number: 535 };
+  diffUnresolvedComments([{ ...U(1, opts), archived: true }]);
+  assert.deepEqual(diffUnresolvedComments([{ ...U(undefined, opts), fresh: true }]), []);
+  assert.deepEqual(diffUnresolvedComments([{ ...U(9, opts), fresh: true }]), []);
+  assert.equal(diffUnresolvedComments([{ ...U(10, opts), fresh: true }])[0].delta, 1);
+});
+
+test('a shared PR url re-baselines only the owner that was freshly polled', () => {
+  const url = 'https://github.com/o/r/pull/536';
+  const live = { ownerId: 'live', url, number: 536 };
+  const back = { ownerId: 'back', url, number: 536 };
+  diffDirty([D(false, live), { ...D(false, back), archived: true }]);
+  assert.deepEqual(diffDirty([{ ...D(true, live), fresh: true }, D(false, back)]).map((e) => e.ownerId), ['live']);
+  assert.deepEqual(diffDirty([{ ...D(true, live), fresh: true }, D(true, back)]), [], 'the resumed owner stays suppressed until its own fresh poll');
+  assert.deepEqual(diffDirty([{ ...D(true, live), fresh: true }, { ...D(true, back), fresh: true }]), []);
+});
+
+test('after a restart, a session restored before the first sweep is baselined silently', async () => {
+  const fresh = await import(`./notifier.js?restart=${Date.now()}`);
+  const opts = { ownerId: 'restored', url: 'https://github.com/o/r/pull/537', number: 537 };
+  assert.deepEqual(fresh.diffCheckStatus([{ ...L('failing', opts), fresh: true }]), []);
+  assert.deepEqual(fresh.diffDirty([{ ...D(true, opts), fresh: true }]), []);
+  assert.deepEqual(fresh.diffUnresolvedComments([{ ...U(3, opts), fresh: true }]), []);
+});
+
+test('after a restart, a link whose first poll fails waits for a fresh poll before baselining', async () => {
+  const fresh = await import(`./notifier.js?restart-offline=${Date.now()}`);
+  const opts = { ownerId: 'offline', url: 'https://github.com/o/r/pull/538', number: 538 };
+  assert.deepEqual(fresh.diffCheckStatus([{ ...L('passing', { ...opts, headSha: 'old' }), fresh: false }]), []);
+  assert.deepEqual(fresh.diffDirty([{ ...D(false, opts), fresh: false }]), []);
+  assert.deepEqual(fresh.diffUnresolvedComments([{ ...U(0, opts), fresh: false }]), []);
+  assert.deepEqual(fresh.diffCheckStatus([{ ...L('failing', { ...opts, headSha: 'new' }), fresh: true }]), []);
+  assert.deepEqual(fresh.diffDirty([{ ...D(true, opts), fresh: true }]), []);
+  assert.deepEqual(fresh.diffUnresolvedComments([{ ...U(3, opts), fresh: true }]), []);
+  assert.equal(fresh.diffDirty([{ ...D(false, opts), fresh: true }]).length, 0);
+  assert.equal(fresh.diffDirty([{ ...D(true, opts), fresh: true }]).length, 1);
+  assert.equal(fresh.diffUnresolvedComments([{ ...U(4, opts), fresh: true }])[0].delta, 1);
+});
