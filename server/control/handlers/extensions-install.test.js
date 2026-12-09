@@ -482,6 +482,11 @@ test('retrying the same URL while it awaits consent offers the pending disclosur
   }
   assert.equal(clones, 0, 'nothing is cloned again');
   await assert.rejects(
+    extInstallHandler.handler({ type: 'ext-install', url: 'https://example.invalid/Notes.git' }, ctx()),
+    /waiting for your confirmation/,
+    'a path differing in case may be another repository',
+  );
+  await assert.rejects(
     extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES, ref: 'v1.0.0' }, ctx()),
     /waiting for your confirmation/,
     'a different ref is a different install',

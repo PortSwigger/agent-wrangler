@@ -1190,3 +1190,72 @@ test('consentProgressAction asks for a disclosure this tab has not shown, and cl
   }
   assert.equal(consentProgressAction({ phase: 'cloning' }, t), null, 'no attempt named');
 });
+
+// openExtConsent is the board's only consent dialog, so it is run from app.js's
+// own source against stand-in elements: the dedupe and teardown are what keep a
+// re-offered disclosure from stacking listeners and answering twice.
+test('the consent modal is one dialog per attempt: a repeat is ignored, a new attempt replaces it unanswered', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const source = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function openExtConsent(');
+  const fn = source.slice(start, source.indexOf('\n}\n', start) + 3);
+  const element = () => {
+    const listeners = new Map();
+    const classes = new Set();
+    return {
+      textContent: '',
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
+      addEventListener(ev, f) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(f); },
+      removeEventListener(ev, f) { listeners.get(ev)?.delete(f); },
+      fire(ev, e = {}) { for (const f of [...(listeners.get(ev) || [])]) f(e); },
+      append() {},
+      focus() {},
+    };
+  };
+  const els = Object.fromEntries(['ext-consent-modal', 'ext-consent-body', 'ext-consent-title', 'ext-consent-ok', 'ext-consent-later', 'ext-consent-cancel'].map((id) => [id, element()]));
+  const sent = [];
+  let rendered = 0;
+  const sandbox = {
+    document: { getElementById: (id) => els[id] },
+    consentBodyEl: () => { rendered += 1; return {}; },
+    consentButtonLabels: () => ({ ok: 'Approve', later: '' }),
+    progressText: () => '',
+    remountExtensions() {},
+    send: (frame) => sent.push(JSON.parse(JSON.stringify(frame))),
+    canRestartServer: false,
+  };
+  vm.runInNewContext(`let extInstallBusy = false, extInstallPhase = '', extInstallProgress = '', extRestartOnDone = false;
+    let extConsentTempId = '';
+    let closeExtConsent = null;
+    ${fn}
+    globalThis.api = { open: openExtConsent, close: () => closeExtConsent?.(), openFor: () => extConsentTempId, busy: () => extInstallBusy };`, sandbox);
+  const { api } = sandbox;
+  const modal = els['ext-consent-modal'];
+  const a = 'a'.repeat(16);
+  const b = 'b'.repeat(16);
+  api.open({ tempId: a, capabilities: [] });
+  api.open({ tempId: a, capabilities: [] });
+  assert.equal(rendered, 1, 'a repeat of the open attempt leaves its dialog as it is');
+  assert.equal(api.busy(), true, 'a recovered dialog marks the install busy');
+  els['ext-consent-ok'].fire('click');
+  assert.deepEqual(sent, [{ type: 'ext-consent', tempId: a, approve: true }], 'answered once, however often it was offered');
+  assert.equal(modal.classList.contains('hidden'), true);
+  assert.equal(api.openFor(), '');
+
+  sent.length = 0;
+  api.open({ tempId: a, capabilities: [] });
+  api.open({ tempId: b, capabilities: [] });
+  assert.deepEqual(sent, [], 'the stale dialog is closed without answering');
+  assert.equal(api.openFor(), b);
+  els['ext-consent-cancel'].fire('click');
+  assert.deepEqual(sent, [{ type: 'ext-consent', tempId: b, approve: false }]);
+
+  sent.length = 0;
+  api.open({ tempId: a, capabilities: [] });
+  api.close();
+  assert.equal(modal.classList.contains('hidden'), true, 'answered in another tab');
+  assert.equal(api.openFor(), '');
+  els['ext-consent-ok'].fire('click');
+  assert.deepEqual(sent, [], 'its buttons no longer answer');
+});

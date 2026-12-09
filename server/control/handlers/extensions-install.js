@@ -116,8 +116,10 @@ function rmQuiet(dir) {
 
 // Two spellings of one repository — the search card's clone URL and a pasted
 // one — differ by a trailing `.git` or slash, and are still the same install.
+// Case is NOT folded: paths are case-sensitive on many hosts, and the re-sent
+// disclosure does not name the URL, so a near miss would show the wrong repo.
 function sameSource(lock, url, ref) {
-  const norm = (u) => String(u || '').replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
+  const norm = (u) => String(u || '').replace(/\/+$/, '').replace(/\.git$/i, '');
   const staged = lock.tempId ? pending.get(lock.tempId) : null;
   return Boolean(staged) && norm(staged.url) === norm(url) && (staged.ref ?? null) === (ref ?? null);
 }
