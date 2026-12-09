@@ -38,6 +38,13 @@ export function notifyLabel(label, max = NOTIFY_LABEL_MAX) {
 let lastNotified = new Map();
 let checksSeeded = false;
 
+// An archived owner's PR links stay stored but are neither polled nor notified.
+// Each diff below records them under this marker instead of their state, so that
+// when the owner is resumed or restored, its first FRESH observation (`fresh`:
+// polled successfully this sweep) re-baselines silently rather than replaying
+// whatever changed while it was archived. Until then the marker carries forward.
+const ARCHIVED = Symbol('archived');
+
 // A checkStatus is *notifiable* when it's a state worth nudging the agent/board
 // about: mergeable (`passing`), broken (`failing`), or review-blocked
 // (`awaiting-review`/`changes-requested`). `pending`/`none` are in-flight and
@@ -54,6 +61,14 @@ export function diffCheckStatus(links) {
   for (const l of links) {
     const key = `${l.scope}:${l.ownerId}:${l.url}`;
     const prior = lastNotified.get(key);
+    if (l.archived || (prior === ARCHIVED && !l.fresh)) {
+      next.set(key, ARCHIVED);
+      continue;
+    }
+    if (prior === ARCHIVED) {
+      if (NOTIFY.has(l.checkStatus)) next.set(key, `${l.checkStatus}@${l.headSha || ''}`);
+      continue;
+    }
     if (!NOTIFY.has(l.checkStatus)) {
       if (prior !== undefined) next.set(key, prior);
       continue;
@@ -171,8 +186,13 @@ export function diffDirty(links) {
   const next = new Map();
   for (const l of links) {
     const key = `${l.scope}:${l.ownerId}:${l.url}`;
+    const prior = prevDirty.get(key);
+    if (l.archived || (prior === ARCHIVED && !l.fresh)) {
+      next.set(key, ARCHIVED);
+      continue;
+    }
     next.set(key, Boolean(l.dirty));
-    if (dirtySeeded && l.dirty && !prevDirty.get(key)) events.push(l);
+    if (dirtySeeded && l.dirty && !prior) events.push(l);
   }
   prevDirty = next;
   dirtySeeded = true;
@@ -230,6 +250,10 @@ export function diffUnresolvedComments(links) {
   const next = new Map();
   for (const l of links) {
     const key = `${l.scope}:${l.ownerId}:${l.url}`;
+    if (l.archived || (prevUnresolved.get(key) === ARCHIVED && !l.fresh)) {
+      next.set(key, ARCHIVED);
+      continue;
+    }
     if (typeof l.unresolvedCount !== 'number' || Number.isNaN(l.unresolvedCount)) {
       // Carry the prior baseline forward unchanged rather than dropping the key —
       // dropping it would make the count's NEXT real value look brand-new and
@@ -240,7 +264,7 @@ export function diffUnresolvedComments(links) {
     }
     const count = l.unresolvedCount;
     const prevCount = prevUnresolved.get(key);
-    if (prevCount !== undefined && count > prevCount) events.push({ ...l, delta: count - prevCount });
+    if (typeof prevCount === 'number' && count > prevCount) events.push({ ...l, delta: count - prevCount });
     next.set(key, count);
   }
   prevUnresolved = next;

@@ -2992,6 +2992,15 @@ test('prLinks lists pr links with their session id', () => {
   assert.deepEqual(mgr.prLinks(), [{ ownerId: 'CARD1', url: 'https://github.com/a/b/pull/7', number: 7, checkStatus: undefined, headSha: undefined, dirty: undefined, unresolvedCount: undefined }]);
 });
 
+test('prLinks flags an archived session\'s links and keeps them stored', () => {
+  const mgr = freshManager();
+  mgr.setLinks('CARD1', [{ type: 'pr', url: 'https://github.com/a/b/pull/7', number: 7 }]);
+  mgr.setLinks('CARD2', [{ type: 'pr', url: 'https://github.com/a/b/pull/8', number: 8 }]);
+  mgr.archive('CARD1', { cwd: '/repo' });
+  assert.deepEqual(mgr.prLinks().map((l) => [l.ownerId, l.archived]), [['CARD1', true], ['CARD2', undefined]]);
+  assert.equal(mgr.getLinks('CARD1').length, 1);
+});
+
 test('updateLinkStatus writes checkStatus/headSha/dirty onto the matching session pr link', () => {
   const mgr = freshManager();
   mgr.setLinks('CARD1', [{ type: 'pr', url: 'https://github.com/a/b/pull/7', repo: 'a/b', number: 7 }]);

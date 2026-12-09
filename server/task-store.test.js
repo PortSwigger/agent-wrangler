@@ -298,6 +298,18 @@ test('prLinks lists pr links with their task id', () => {
   assert.deepEqual(store.prLinks(), [{ ownerId: t.id, url: 'https://github.com/a/b/pull/1', number: 1, checkStatus: undefined, headSha: undefined, dirty: undefined, unresolvedCount: undefined }]);
 });
 
+test('prLinks flags an archived task\'s links until it is restored', () => {
+  const store = new TaskStore(tmpFile());
+  const t = store.createTask({ name: 'Login' });
+  store.setLinks(t.id, [{ type: 'pr', url: 'https://github.com/a/b/pull/1', number: 1 }]);
+  store.archiveTask(t.id);
+  assert.equal(store.prLinks()[0].archived, true);
+  assert.equal(store.isArchived(t.id), true);
+  store.unarchiveTask(t.id);
+  assert.equal(store.prLinks()[0].archived, undefined);
+  assert.equal(store.isArchived(t.id), false);
+});
+
 test('updateLinkStatus writes checkStatus/headSha/dirty onto the matching pr link only', () => {
   const store = new TaskStore(tmpFile());
   const t = store.createTask({ name: 'Login' });

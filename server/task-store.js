@@ -180,6 +180,10 @@ export class TaskStore {
     return Boolean(task?.archivedAt);
   }
 
+  isArchived(taskId) {
+    return Boolean(this.tasks.find((t) => t.id === taskId)?.archivedAt);
+  }
+
   getLinks(taskId) {
     const task = this.tasks.find((t) => t.id === taskId);
     return task ? [...(task.links || [])] : [];
@@ -198,13 +202,14 @@ export class TaskStore {
   // Every pr link across all tasks, as
   // { ownerId, url, number, checkStatus, headSha, dirty, unresolvedCount } — the
   // poll loop's input. The wider payload drives transition notifiers while the
-  // update path still reads only url.
+  // update path still reads only url. An archived task's links carry
+  // `archived: true` (see SessionManager.prLinks).
   prLinks() {
     const out = [];
     for (const t of this.tasks)
       for (const l of t.links || [])
         if (l.type === 'pr' && l.url)
-          out.push({ ownerId: t.id, url: l.url, number: l.number, checkStatus: l.checkStatus, headSha: l.headSha, dirty: l.dirty, unresolvedCount: l.unresolvedCount });
+          out.push({ ownerId: t.id, url: l.url, number: l.number, checkStatus: l.checkStatus, headSha: l.headSha, dirty: l.dirty, unresolvedCount: l.unresolvedCount, ...(t.archivedAt ? { archived: true } : {}) });
     return out;
   }
 
