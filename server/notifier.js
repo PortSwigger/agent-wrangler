@@ -43,7 +43,11 @@ let checksSeeded = false;
 // when the owner is resumed or restored, its first FRESH observation (`fresh`:
 // polled successfully this sweep) re-baselines silently rather than replaying
 // whatever changed while it was archived. Until then the marker carries forward.
-const ARCHIVED = Symbol('archived');
+// A link the sweep reports as not fresh (`fresh: false`) before its diff has a
+// baseline for it, such as on the first sweep after a restart whose fetch failed,
+// gets the same marker, so persisted values from before the restart are never
+// taken as the baseline.
+const REBASELINE = Symbol('rebaseline');
 
 // A checkStatus is *notifiable* when it's a state worth nudging the agent/board
 // about: mergeable (`passing`), broken (`failing`), or review-blocked
@@ -61,11 +65,11 @@ export function diffCheckStatus(links) {
   for (const l of links) {
     const key = `${l.scope}:${l.ownerId}:${l.url}`;
     const prior = lastNotified.get(key);
-    if (l.archived || (prior === ARCHIVED && !l.fresh)) {
-      next.set(key, ARCHIVED);
+    if (l.archived || (prior === REBASELINE && !l.fresh) || (!checksSeeded && l.fresh === false)) {
+      next.set(key, REBASELINE);
       continue;
     }
-    if (prior === ARCHIVED) {
+    if (prior === REBASELINE) {
       if (NOTIFY.has(l.checkStatus)) next.set(key, `${l.checkStatus}@${l.headSha || ''}`);
       continue;
     }
@@ -187,8 +191,8 @@ export function diffDirty(links) {
   for (const l of links) {
     const key = `${l.scope}:${l.ownerId}:${l.url}`;
     const prior = prevDirty.get(key);
-    if (l.archived || (prior === ARCHIVED && !l.fresh)) {
-      next.set(key, ARCHIVED);
+    if (l.archived || (prior === REBASELINE && !l.fresh) || (!dirtySeeded && l.fresh === false)) {
+      next.set(key, REBASELINE);
       continue;
     }
     next.set(key, Boolean(l.dirty));
@@ -250,8 +254,9 @@ export function diffUnresolvedComments(links) {
   const next = new Map();
   for (const l of links) {
     const key = `${l.scope}:${l.ownerId}:${l.url}`;
-    if (l.archived || (prevUnresolved.get(key) === ARCHIVED && !l.fresh)) {
-      next.set(key, ARCHIVED);
+    const prior = prevUnresolved.get(key);
+    if (l.archived || (prior === REBASELINE && !l.fresh) || (prior === undefined && l.fresh === false)) {
+      next.set(key, REBASELINE);
       continue;
     }
     if (typeof l.unresolvedCount !== 'number' || Number.isNaN(l.unresolvedCount)) {

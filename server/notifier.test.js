@@ -556,3 +556,17 @@ test('after a restart, a session restored before the first sweep is baselined si
   assert.deepEqual(fresh.diffDirty([{ ...D(true, opts), fresh: true }]), []);
   assert.deepEqual(fresh.diffUnresolvedComments([{ ...U(3, opts), fresh: true }]), []);
 });
+
+test('after a restart, a link whose first poll fails waits for a fresh poll before baselining', async () => {
+  const fresh = await import(`./notifier.js?restart-offline=${Date.now()}`);
+  const opts = { ownerId: 'offline', url: 'https://github.com/o/r/pull/538', number: 538 };
+  assert.deepEqual(fresh.diffCheckStatus([{ ...L('passing', { ...opts, headSha: 'old' }), fresh: false }]), []);
+  assert.deepEqual(fresh.diffDirty([{ ...D(false, opts), fresh: false }]), []);
+  assert.deepEqual(fresh.diffUnresolvedComments([{ ...U(0, opts), fresh: false }]), []);
+  assert.deepEqual(fresh.diffCheckStatus([{ ...L('failing', { ...opts, headSha: 'new' }), fresh: true }]), []);
+  assert.deepEqual(fresh.diffDirty([{ ...D(true, opts), fresh: true }]), []);
+  assert.deepEqual(fresh.diffUnresolvedComments([{ ...U(3, opts), fresh: true }]), []);
+  assert.equal(fresh.diffDirty([{ ...D(false, opts), fresh: true }]).length, 0);
+  assert.equal(fresh.diffDirty([{ ...D(true, opts), fresh: true }]).length, 1);
+  assert.equal(fresh.diffUnresolvedComments([{ ...U(4, opts), fresh: true }])[0].delta, 1);
+});
