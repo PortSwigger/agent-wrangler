@@ -128,15 +128,18 @@ function sameSource(lock, url, ref) {
 // null. Re-sending it is how a board that lost the first one — its socket
 // dropped during the clone, or it was reloaded — gets the dialog back, so the
 // decision is never stranded behind a lock nobody can answer.
+// The TTL runs from the disclosure and is NOT renewed by offering it again: a
+// board that keeps reconnecting or reopening Settings must not keep an
+// unanswered install holding the lock for ever. An expired one is not offered;
+// the next install reclaims it.
 function pendingDisclosure() {
-  if (!busy?.awaitingConsent) return null;
+  if (!busy?.awaitingConsent || reclaimable(busy)) return null;
   return pending.get(busy.tempId)?.disclosure || null;
 }
 
 function reofferPending(ctx) {
   const disclosure = pendingDisclosure();
   if (!disclosure) return false;
-  busy.since = Date.now();
   ctx.reply(disclosure);
   return true;
 }
@@ -240,10 +243,10 @@ function engineMismatch(range) {
 // the update button was) rather than a thrown error toast. The `failed` phase
 // is still broadcast, because it is what releases the lock and moves "Update
 // all" on to the next one. Every caller has already removed its staging dir.
-function refuseIncompatible(ctx, { id, label, range, reason }) {
+function refuseIncompatible(ctx, { id, label, range, reason, tempId }) {
   const update = Boolean(recordFor(id));
   const message = `${label || id} ${reason}. ${update ? 'The installed version was left as it is.' : 'Nothing was installed.'}`;
-  progress(ctx, 'failed', { id, message });
+  progress(ctx, 'failed', { id, ...(tempId ? { tempId } : {}), message });
   ctx.reply({ type: 'ext-install-incompatible', id, update, range, hostVersion: HOST_API_VERSION, message });
 }
 
@@ -474,7 +477,7 @@ export const extConsentHandler = {
       const mismatch = engineMismatch(range);
       if (mismatch) {
         rmQuiet(dir);
-        refuseIncompatible(ctx, { id: declared.id, label: declared.label, range, reason: mismatch });
+        refuseIncompatible(ctx, { id: declared.id, label: declared.label, range, reason: mismatch, tempId: msg.tempId });
         return;
       }
       const generation = msg.tempId;
@@ -512,13 +515,13 @@ export const extConsentHandler = {
       log(`[agent-wrangler] extension ${manifest.id} installed from ${url}${branch ? ` (early-adopter branch ${branch} if present)` : ''} at ${sha.slice(0, 8)}`);
       if (registered) {
         const runningSha = ctx.ext.list.find((e) => e.id === manifest.id)?.provenance?.sha || '';
-        progress(ctx, 'done', { id: manifest.id, restartRequired: true });
+        progress(ctx, 'done', { id: manifest.id, tempId: msg.tempId, restartRequired: true });
         ctx.reply({ type: 'ext-install-done', id: manifest.id, installed: true, sha, installedSha: sha, runningSha, restartPending: sha !== runningSha, restartRequired: true });
         await ctx.rebuild();
         return;
       }
       const entry = await goLive(ctx, manifest.id, dest);
-      progress(ctx, 'done', { id: manifest.id });
+      progress(ctx, 'done', { id: manifest.id, tempId: msg.tempId });
       // `active: false` is the honest end state when config says this extension
       // is off — `defaultEnabled` absent or false, or a stale `extensions.<id>`
       // left behind by an earlier uninstall. It is registered and one toggle

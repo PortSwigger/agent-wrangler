@@ -833,10 +833,15 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   board that reloaded or reconnected during the clone never got it. The `disclosed`
   progress broadcast carries the attempt's `tempId`, and `ext-install-pending` re-sends
   the stored disclosure unchanged (or `{ type: 'ext-install-pending', tempId: null }`
-  when nothing awaits a decision). The board asks on every connect, when Settings ›
-  Extensions opens, and on a `disclosed` it has not shown; it keeps one consent modal
-  per `tempId`, and closes it when the `installing`, `cancelled` or `failed` progress
-  for that `tempId` shows another tab answered. An `ext-install` for the same
+  when nothing awaits a decision, or the attempt has passed its TTL — offering it
+  again never extends the TTL, which runs from the disclosure). The board asks on
+  every connect, when Settings › Extensions opens, and on a `disclosed` it has not
+  shown; it keeps one consent modal per `tempId`. Every later progress phase of the
+  attempt (`installing`, `cancelled`, `failed`, `done`) carries the `tempId` and
+  settles it: the modal closes in any other tab, and the board never shows that
+  attempt again, since a query's answer can arrive after a decision made on the same
+  socket. A "nothing pending" answer closes the modal that was open when that query
+  was sent (another tab answered while this one was away, or the server restarted). An `ext-install` for the same
   repository and `ref` while it awaits consent (a trailing `.git` or slash ignored)
   re-sends the pending disclosure instead of refusing or cloning again; any other
   install is refused until it is answered or reclaimed.

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extensionSettingRowsEl, extensionsPanelEl, consentBodyEl, consentButtonLabels, updateStatusText, progressText,
-  uninstallBodyText, TRANSIENT_PROGRESS_PHASES, TRUST_STATEMENT, consentProgressAction,
+  uninstallBodyText, TRANSIENT_PROGRESS_PHASES, TRUST_STATEMENT, createConsentTracker,
   commitFocusedField, focusedFieldState, restoreFocusedField, MAX_TEXTAREA_LENGTH, BROWSE_NOTICE, normalizeRepoUrl, updatedAgoText, AUTO_UPDATE_WARNING, INSTALLS_OFF_NOTE,
 } from './extensions-panel.js';
 import { MAX_TEXTAREA_LENGTH as SERVER_MAX_TEXTAREA_LENGTH } from '../server/extensions/setting-constraints.js';
@@ -1179,16 +1179,54 @@ test('install and update consent show dependency warnings as text', () => {
   });
 });
 
-test('consentProgressAction asks for a disclosure this tab has not shown, and closes one answered elsewhere', () => {
+test('the consent tracker asks for a disclosure this tab has not shown, and closes one settled elsewhere', () => {
   const t = 'a'.repeat(16);
-  assert.equal(consentProgressAction({ phase: 'disclosed', tempId: t }, ''), 'query', 'the reply went to a socket that dropped');
-  assert.equal(consentProgressAction({ phase: 'disclosed', tempId: t }, 'b'.repeat(16)), 'query', 'a newer attempt replaces a stale dialog');
-  assert.equal(consentProgressAction({ phase: 'disclosed', tempId: t }, t), null, 'already showing it');
-  for (const phase of ['installing', 'cancelled', 'failed']) {
-    assert.equal(consentProgressAction({ phase, tempId: t }, t), 'close', phase);
-    assert.equal(consentProgressAction({ phase, tempId: t }, ''), null, phase);
+  const fresh = createConsentTracker();
+  assert.equal(fresh.progress({ phase: 'disclosed', tempId: t }), 'query', 'the reply went to a socket that dropped');
+  fresh.opened('b'.repeat(16));
+  assert.equal(fresh.progress({ phase: 'disclosed', tempId: t }), 'query', 'a newer attempt replaces a stale dialog');
+  fresh.opened(t);
+  assert.equal(fresh.progress({ phase: 'disclosed', tempId: t }), null, 'already showing it');
+  for (const phase of ['installing', 'cancelled', 'failed', 'done']) {
+    const tr = createConsentTracker();
+    tr.opened(t);
+    assert.equal(tr.progress({ phase, tempId: t }), 'close', phase);
+    assert.equal(createConsentTracker().progress({ phase, tempId: t }), null, phase);
   }
-  assert.equal(consentProgressAction({ phase: 'cloning' }, t), null, 'no attempt named');
+  assert.equal(fresh.progress({ phase: 'cloning' }), null, 'no attempt named');
+});
+
+test('a disclosure arriving after its attempt was settled is never shown again', () => {
+  const t = 'a'.repeat(16);
+  for (const phase of ['cancelled', 'installing']) {
+    // query, then the decision on the same socket: the decision's progress
+    // broadcast overtakes the query's result.
+    const tr = createConsentTracker();
+    tr.opened(t);
+    assert.equal(tr.progress({ phase, tempId: t }), 'close');
+    tr.retire(t);
+    assert.equal(tr.accepts(t), false, `late disclosure after ${phase}`);
+    assert.equal(tr.progress({ phase: 'disclosed', tempId: t }), null);
+  }
+  const unseen = createConsentTracker();
+  unseen.progress({ phase: 'cancelled', tempId: t });
+  assert.equal(unseen.accepts(t), false, 'settled before this tab ever showed it');
+  const answered = createConsentTracker();
+  answered.opened(t);
+  answered.retire(t);
+  assert.equal(answered.accepts(t), false, 'answered here');
+  assert.equal(answered.accepts('b'.repeat(16)), true, 'a new attempt is still offered');
+});
+
+test('"nothing pending" closes only the modal that was open when the query was sent', () => {
+  const t = 'a'.repeat(16);
+  const n = 'b'.repeat(16);
+  const tr = createConsentTracker();
+  tr.opened(t);
+  assert.equal(tr.nothingPending(t), 'close', 'answered in another tab, or the server restarted, while this one was away');
+  tr.opened(n);
+  assert.equal(tr.nothingPending(t), null, 'a newer attempt opened after the query went out');
+  assert.equal(tr.nothingPending(''), null, 'nothing was open');
 });
 
 // openExtConsent is the board's only consent dialog, so it is run from app.js's
@@ -1216,7 +1254,9 @@ test('the consent modal is one dialog per attempt: a repeat is ignored, a new at
   const els = Object.fromEntries(['ext-consent-modal', 'ext-consent-body', 'ext-consent-title', 'ext-consent-ok', 'ext-consent-later', 'ext-consent-cancel'].map((id) => [id, element()]));
   const sent = [];
   let rendered = 0;
+  const extConsent = createConsentTracker();
   const sandbox = {
+    extConsent,
     document: { getElementById: (id) => els[id] },
     consentBodyEl: () => { rendered += 1; return {}; },
     consentButtonLabels: () => ({ ok: 'Approve', later: '' }),
@@ -1226,10 +1266,9 @@ test('the consent modal is one dialog per attempt: a repeat is ignored, a new at
     canRestartServer: false,
   };
   vm.runInNewContext(`let extInstallBusy = false, extInstallPhase = '', extInstallProgress = '', extRestartOnDone = false;
-    let extConsentTempId = '';
     let closeExtConsent = null;
     ${fn}
-    globalThis.api = { open: openExtConsent, close: () => closeExtConsent?.(), openFor: () => extConsentTempId, busy: () => extInstallBusy };`, sandbox);
+    globalThis.api = { open: openExtConsent, close: () => closeExtConsent?.(), openFor: () => extConsent.open, busy: () => extInstallBusy };`, sandbox);
   const { api } = sandbox;
   const modal = els['ext-consent-modal'];
   const a = 'a'.repeat(16);
@@ -1243,8 +1282,11 @@ test('the consent modal is one dialog per attempt: a repeat is ignored, a new at
   assert.equal(modal.classList.contains('hidden'), true);
   assert.equal(api.openFor(), '');
 
-  sent.length = 0;
   api.open({ tempId: a, capabilities: [] });
+  assert.equal(modal.classList.contains('hidden'), true, 'a late disclosure of an answered attempt stays closed');
+  sent.length = 0;
+  const c = 'c'.repeat(16);
+  api.open({ tempId: c, capabilities: [] });
   api.open({ tempId: b, capabilities: [] });
   assert.deepEqual(sent, [], 'the stale dialog is closed without answering');
   assert.equal(api.openFor(), b);
@@ -1252,7 +1294,8 @@ test('the consent modal is one dialog per attempt: a repeat is ignored, a new at
   assert.deepEqual(sent, [{ type: 'ext-consent', tempId: b, approve: false }]);
 
   sent.length = 0;
-  api.open({ tempId: a, capabilities: [] });
+  const d = 'd'.repeat(16);
+  api.open({ tempId: d, capabilities: [] });
   api.close();
   assert.equal(modal.classList.contains('hidden'), true, 'answered in another tab');
   assert.equal(api.openFor(), '');

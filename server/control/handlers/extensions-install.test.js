@@ -451,6 +451,7 @@ test('a disclosure lost to a dropped socket is offered again on reconnect, and a
   assert.equal(reply(board, 'ext-install-done').installed, true);
   assert.ok(fs.existsSync(path.join(installedDir('notes', readProvenance().notes), 'index.js')));
   assert.equal(board.calls.broadcasts.find((b) => b.phase === 'installing').tempId, disclosure.tempId, 'another tab can close its copy of the dialog');
+  assert.equal(board.calls.broadcasts.find((b) => b.phase === 'done').tempId, disclosure.tempId);
   assert.equal(clone.clones(), 1);
   reset();
 });
@@ -496,6 +497,24 @@ test('retrying the same URL while it awaits consent offers the pending disclosur
     /waiting for your confirmation/,
   );
   assert.deepEqual(fs.readdirSync(tmpDir()), [first.tempId]);
+  reset();
+});
+
+test('offering a disclosure again does not extend its lifetime: once expired it is not offered, and is reclaimed', async () => {
+  reset();
+  const first = await disclose(ctx());
+  const offered = ctx();
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, offered);
+  assert.equal(reply(offered, 'ext-install-disclosure').tempId, first.tempId);
+  _agePendingConsentForTests();
+  const late = ctx();
+  await extInstallPendingHandler.handler({ type: 'ext-install-pending' }, late);
+  assert.deepEqual(late.calls.replies, [{ type: 'ext-install-pending', tempId: null }], 'reconnects and Settings opens cannot keep it alive');
+  const retry = ctx();
+  await disclose(retry);
+  const fresh = reply(retry, 'ext-install-disclosure');
+  assert.notEqual(fresh.tempId, first.tempId, 'a retry after expiry clones afresh rather than reviving the old one');
+  assert.deepEqual(fs.readdirSync(tmpDir()), [fresh.tempId]);
   reset();
 });
 
