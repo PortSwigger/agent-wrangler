@@ -20,6 +20,8 @@
 // `view` (1.45.0, only 'diff' so far) is the view the NEXT show opens on, held on
 // the owner as `o.view` for app.js to apply and clear: one-shot, so the view
 // coming back on screen (unpark) reopens wherever the human left it, not on it.
+// `open` (2.6.0) rides with it: the `{ mode, prUrl }` that Diff opens on, held
+// as `o.open` and cleared with `o.view`.
 //
 // An extension names sessions by id; the owner's `card` is the card key `cardOf`
 // makes of it (card-key.js), read when used so a mount made before the board
@@ -57,10 +59,11 @@ export function createSessionEmbed({ document, parts, show, release, cardOf }) {
     const mine = () => owner === o;
     return Object.freeze({
       get sessionId() { return mine() ? o.sessionId : null; },
-      show: (sessionId, { view = null } = {}) => {
+      show: (sessionId, { view = null, open = null } = {}) => {
         if (!mine()) return false;
         o.sessionId = sessionId;
         o.view = view;
+        o.open = view ? open : null;
         if (!o.parked) show(o.card, o);
         return true;
       },
@@ -83,14 +86,14 @@ export function createSessionEmbed({ document, parts, show, release, cardOf }) {
 
   // `active`: whether the element's view is the one on screen now. Mounting the
   // same element again just switches the session it shows.
-  function mount(el, sessionId, { extId = null, onMaximize = null, view = null, active = true } = {}) {
+  function mount(el, sessionId, { extId = null, onMaximize = null, view = null, open = null, active = true } = {}) {
     if (owner && owner.el === el) {
       owner.onMaximize = onMaximize;
-      owner.handle.show(sessionId, { view });
+      owner.handle.show(sessionId, { view, open });
       return owner.handle;
     }
     if (owner) drop();
-    const o = { el, extId, sessionId, get card() { return cardOf(this.sessionId); }, onMaximize, view, maximized: false, parked: true, homes: null, wrap: null };
+    const o = { el, extId, sessionId, get card() { return cardOf(this.sessionId); }, onMaximize, view, open: view ? open : null, maximized: false, parked: true, homes: null, wrap: null };
     o.handle = handleFor(o);
     owner = o;
     if (active) { attach(o); show(o.card, o); }

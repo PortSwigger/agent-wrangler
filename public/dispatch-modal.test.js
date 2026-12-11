@@ -852,7 +852,7 @@ function boardOpenHarness(sessions = [], { minimised = [], tiles = {}, embed = n
   const boardOpen = createBoardOpen();
   const minimisedIds = new Set(minimised);
   const app = loadApp(
-    ['function openSessionInBoard(sessionId, { diff = false, onClose = null } = {}) {', 'function landOnCard(card, { diff, onClose }, select) {', 'function tryFulfillPending() {', 'function applyEmbedView(o) {', 'function setPendingSelect(card) {', 'function setPendingLink(sessionId) {'],
+    ['function openSessionInBoard(sessionId, { diff = false, onClose = null, open = null } = {}) {', 'function landOnCard(card, { diff, onClose, open = null }, select) {', 'function tryFulfillPending() {', 'function applyEmbedView(o) {', 'function setPendingSelect(card) {', 'function setPendingLink(sessionId) {'],
     ['openSessionInBoard', 'tryFulfillPending', 'state'],
     `let selectionBeforeView = null; let pendingSelect = null; let latestSessions = []; let currentView = 'ext:jobs:board'; let maximized = false; const ADHOC_ID = 'adhoc'; ${CARD_PRELUDE} const state = { set sessions(v) { latestSessions = stamp(v); }, get pending() { return pendingSelect; }, set pending(v) { pendingSelect = v; }, set maximized(v) { maximized = v; }, set view(v) { currentView = v; } };`,
     {
@@ -867,7 +867,7 @@ function boardOpenHarness(sessions = [], { minimised = [], tiles = {}, embed = n
       selectSession: (sid) => log.push(`select:${sid}`),
       document: { querySelector: (sel) => ({ scrollIntoView: () => log.push(`scroll:${sel.match(/data-card="([^"]+)"/)[1]}`) }) },
       setMaximized: (on) => log.push(`maximized:${on}`),
-      openDiffPanel: (sid) => log.push(`diff:${sid}`),
+      openDiffPanel: (sid, open) => log.push(open ? `diff:${sid}:${open.mode}:${open.prUrl}` : `diff:${sid}`),
       renderPanel: (sid) => log.push(`render:${sid}`),
     },
   );
@@ -978,6 +978,27 @@ test('openDiff on an archived card opens the diff only once the restored card is
   assert.deepEqual(app.log.slice(-3), ['select:d1/S1', 'scroll:d1/S1', 'diff:d1/S1']);
   app.boardOpen.diffClosed('d1/S1');
   assert.equal(closed, 1);
+});
+
+test('openDiff with a scope opens the panel on it, on a live card and on a restored one', () => {
+  const live = boardOpenHarness([{ sessionId: 'S1' }]);
+  live.openSessionInBoard('S1', { diff: true, open: { mode: 'auto', prUrl: null } });
+  assert.equal(live.log.at(-1), 'diff:d1/S1:auto:null');
+  const restored = boardOpenHarness([]);
+  restored.openSessionInBoard('S1', { diff: true, open: { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' } });
+  restored.state.sessions = [{ sessionId: 'S1' }];
+  restored.tryFulfillPending();
+  assert.equal(restored.log.at(-1), 'diff:d1/S1:pr:https://github.com/acme/widgets/pull/7');
+});
+
+test('an embedded restore opens the diff on the scope it asked for, once', () => {
+  const embed = { sessionId: 'S1', card: 'd1/S1', view: 'diff', open: { mode: 'branch', prUrl: null }, wrap: null };
+  const app = boardOpenHarness([{ sessionId: 'S1' }], { embed });
+  app.state.pending = 'd1/S1';
+  app.tryFulfillPending();
+  assert.deepEqual(app.log, ['select:d1/S1', 'diff:d1/S1:branch:null', 'render:d1/S1']);
+  assert.equal(embed.view, null);
+  assert.equal(embed.open, null);
 });
 
 test('a live card asked for while another is restoring drops the restore\'s pending jump', () => {

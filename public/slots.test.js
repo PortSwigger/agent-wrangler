@@ -547,6 +547,32 @@ test('mountSession passes view: \'diff\' through, on mount and on show, and repo
   assert.deepEqual(base[0].showViews, ['diff', null, null]);
 });
 
+test('mountSession passes the diff scope with view: diff, on mount and on show, and reports it without', () => {
+  const calls = [];
+  const h = harness();
+  const base = {
+    mountSession: (extId, el, sid, opts) => {
+      calls.push(opts);
+      return { sessionId: sid, show: (id, o) => { calls.push(o); return true; }, unmount() {} };
+    },
+  };
+  let api = null;
+  h.slots.register('view', 'fake', { id: 'v', label: 'Fake', mount(el, a) { api = a; } });
+  h.slots.mountInto('view', h.document.make(), base);
+  const handle = api.mountSession({ nodeType: 1 }, 'abc123', { view: 'diff', mode: 'auto' });
+  handle.show('def456', { view: 'diff', mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' });
+  handle.show('ghi789', { view: 'diff' });
+  handle.show('jkl012', { mode: 'branch' });
+  assert.deepEqual(calls.map((o) => [o.view, o.open]), [
+    ['diff', { mode: 'auto', prUrl: null }],
+    ['diff', { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' }],
+    ['diff', null],
+    [null, null],
+  ]);
+  assert.equal(h.errors.length, 1);
+  assert.match(h.errors[0], /\[ext:fake\] mountSession show mode and prUrl ignored: they need view: 'diff'/);
+});
+
 test('a view that cannot be stringified is still reported and ignored, never thrown', () => {
   const { api, calls, errors } = mountHarness();
   const circular = {}; circular.self = circular;
@@ -600,6 +626,35 @@ test('openDiff without an onClose passes none, and a throwing onClose is reporte
   assert.doesNotThrow(() => opened[2].opts.onClose());
   assert.equal(errors.length, 1);
   assert.match(errors[0], /\[ext:fake\] openDiff onClose threw: boom/);
+});
+
+test('openDiff passes the scope to open on, and none without a mode', () => {
+  const { api, opened, errors } = diffHarness();
+  api.openDiff('a');
+  api.openDiff('b', { mode: 'auto' });
+  api.openDiff('c', { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' });
+  api.openDiff('d', { mode: 'branch' });
+  api.openDiff('e', { mode: 'uncommitted' });
+  assert.deepEqual(opened.map((o) => o.opts.open), [
+    null,
+    { mode: 'auto', prUrl: null },
+    { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' },
+    { mode: 'branch', prUrl: null },
+    { mode: 'uncommitted', prUrl: null },
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test('openDiff reports an unknown mode or a bad prUrl and still opens the diff', () => {
+  const { api, opened, errors } = diffHarness();
+  api.openDiff('a', { mode: 'working-tree' });
+  api.openDiff('b', { mode: 'pr', prUrl: 42 });
+  api.openDiff('c', { prUrl: 'https://github.com/acme/widgets/pull/7' });
+  assert.deepEqual(opened.map((o) => o.opts.open), [null, { mode: 'pr', prUrl: null }, null]);
+  assert.equal(errors.length, 3);
+  assert.match(errors[0], /\[ext:fake\] openDiff mode ignored: expected one of 'auto', 'pr', 'branch', 'uncommitted', got "working-tree"/);
+  assert.match(errors[1], /openDiff prUrl ignored: expected a pull request URL, got 42/);
+  assert.match(errors[2], /openDiff prUrl ignored: it needs a mode/);
 });
 
 test('openDiff refuses anything that is not a session id, and reports it', () => {

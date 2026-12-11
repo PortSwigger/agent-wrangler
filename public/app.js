@@ -399,17 +399,17 @@ function refreshInputGates() {
   if (!inputGates.refresh(latestSessions)) return;
   chatView.setInputGate(inputGates.get(selectedCard));
 }
-function openSessionInBoard(sessionId, { diff = false, onClose = null } = {}) {
+function openSessionInBoard(sessionId, { diff = false, onClose = null, open = null } = {}) {
   selectionBeforeView = null;
   setView('grid');
   const card = cardOf(sessionId);
   if (sessionByCard(card)) {
     const dropped = boardOpen.drop();
     if (dropped && pendingSelect === dropped) pendingSelect = null;
-    landOnCard(card, { diff, onClose }, focusSession);
+    landOnCard(card, { diff, onClose, open }, focusSession);
     return;
   }
-  boardOpen.request(card, { diff, onClose });
+  boardOpen.request(card, { diff, onClose, open });
   setPendingSelect(card);
   send({ type: 'resume', sessionId });
   toast('Restoring…', false, { snooze: false });
@@ -419,9 +419,10 @@ function openSessionInBoard(sessionId, { diff = false, onClose = null } = {}) {
 // one, or from tryFulfillPending when a restored one comes back. Selecting alone
 // is not landing on it — its tile may be in the tray, and a long task list can
 // leave the card below the tile's fold — and `diff` then lays the card's diff
-// panel over the grid. The watch goes on first so a panel this replaces does not
-// fire the old caller's onClose (board-open.js).
-function landOnCard(card, { diff, onClose }, select) {
+// panel over the grid, on the scope `open` asked for (diff-view.js). The watch
+// goes on first so a panel this replaces does not fire the old caller's onClose
+// (board-open.js).
+function landOnCard(card, { diff, onClose, open = null }, select) {
   if (diff) boardOpen.watchDiff(card, onClose);
   const tile = assignedTaskId(sessionByCard(card) || sessionIdOf(card)) || ADHOC_ID;
   if (minimisedIds.has(tile)) unminimise(tile);
@@ -431,7 +432,7 @@ function landOnCard(card, { diff, onClose }, select) {
   if (!diff) return;
   // A maximised session pane and the diff panel each hide the other's surface.
   if (maximized) setMaximized(false);
-  openDiffPanel(card);
+  openDiffPanel(card, open);
 }
 const boardOpen = createBoardOpen();
 onDiffPanelClosed((card) => {
@@ -492,8 +493,9 @@ const extApi = {
   // task counterpart. They are the only board navigation an extension has;
   // slots.apiFor exposes them and has already refused anything that is not an id.
   openSession: (sessionId) => openSessionInBoard(sessionId),
-  // openSession, then the card's diff panel; slots.apiFor has wrapped onClose.
-  openDiff: (sessionId, { onClose } = {}) => openSessionInBoard(sessionId, { diff: true, onClose }),
+  // openSession, then the card's diff panel; slots.apiFor has wrapped onClose
+  // and checked `open`, the `{ mode, prUrl }` the panel opens on.
+  openDiff: (sessionId, { onClose, open = null } = {}) => openSessionInBoard(sessionId, { diff: true, onClose, open }),
   openTask: openTaskInBoard,
   // Tuck a task tile into the tray, as its header's Minimise does. Only a tile
   // on the live board counts (an archived or unknown id would sit in the
@@ -547,10 +549,10 @@ const extApi = {
   // Backs `api.mountSession`; slots has checked the element and the id and
   // bound the extension. Lent at once if the element's view is on screen
   // (or not in the document yet), otherwise parked until it is.
-  mountSession: (extId, el, sessionId, { onMaximize = null, view = null } = {}) => {
+  mountSession: (extId, el, sessionId, { onMaximize = null, view = null, open = null } = {}) => {
     const host = extViewHosts.get(currentView);
     const active = el.isConnected ? Boolean(host?.contains(el)) : isExtView(currentView);
-    return sessionEmbed.mount(el, sessionId, { extId, onMaximize, view, active });
+    return sessionEmbed.mount(el, sessionId, { extId, onMaximize, view, open, active });
   },
 };
 
@@ -592,12 +594,15 @@ function showEmbeddedSession(card, o) {
   send({ type: 'resume', sessionId: o.sessionId });
 }
 
-// The view a mount or show asked for (`{ view: 'diff' }`), applied once the
-// session is selected and then forgotten, as the panel's own Diff button does.
+// The view a mount or show asked for (`{ view: 'diff' }`, with the `open` scope
+// it opens on), applied once the session is selected and then forgotten, as the
+// panel's own Diff button does.
 function applyEmbedView(o) {
   if (o.view !== 'diff') return;
+  const open = o.open || null;
   o.view = null;
-  openDiffPanel(o.card);
+  o.open = null;
+  openDiffPanel(o.card, open);
   renderPanel(o.card);
 }
 

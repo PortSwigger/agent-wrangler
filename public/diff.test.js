@@ -6,6 +6,7 @@ import {
   diffLineKeys, partitionDrafts, isStaleReply, shouldDeferDiffRender,
   rangeSnapshot, rangeLabel, draftAnchoredAt, draftSpanKeys, dragRange,
   diffPrLinks, draftStorageKeysForSource, clearSubmittedDraftSource, pairHunkLines,
+  resolveDiffOpen,
 } from './diff.js';
 
 test('draftsStorageKey: namespaced per session id', () => {
@@ -375,4 +376,37 @@ test('pairHunkLines: a del after an add starts a fresh run rather than joining i
 test('pairHunkLines: null/empty input yields no pairs', () => {
   assert.deepEqual(pairHunkLines(null), []);
   assert.deepEqual(pairHunkLines([]), []);
+});
+
+test('resolveDiffOpen: no request or an unknown mode leaves the panel as it always opens', () => {
+  const links = [{ url: 'https://github.com/acme/widgets/pull/7', repo: 'acme/widgets', number: 7 }];
+  assert.equal(resolveDiffOpen(null, links), null);
+  assert.equal(resolveDiffOpen(undefined, links), null);
+  assert.equal(resolveDiffOpen({}, links), null);
+  assert.equal(resolveDiffOpen({ mode: 'working-tree' }, links), null);
+});
+
+test('resolveDiffOpen: uncommitted and branch map to their own scopes, whatever is linked', () => {
+  const links = [{ url: 'https://github.com/acme/widgets/pull/7' }];
+  assert.deepEqual(resolveDiffOpen({ mode: 'uncommitted' }, links), { mode: 'working-tree', pr: null });
+  assert.deepEqual(resolveDiffOpen({ mode: 'branch', prUrl: links[0].url }, links), { mode: 'branch', pr: null });
+});
+
+test('resolveDiffOpen: auto and pr pick the first linked PR, or the linked one prUrl names', () => {
+  const own = { url: 'https://github.com/acme/widgets/pull/7', repo: 'acme/widgets', number: 7 };
+  const task = { url: 'https://github.com/acme/gadgets/pull/3', repo: 'acme/gadgets', number: 3 };
+  for (const mode of ['auto', 'pr']) {
+    assert.deepEqual(resolveDiffOpen({ mode }, [own, task]), { mode: 'pr', pr: own });
+    assert.deepEqual(resolveDiffOpen({ mode, prUrl: task.url }, [own, task]), { mode: 'pr', pr: task });
+    const lenient = resolveDiffOpen({ mode, prUrl: 'https://github.com/acme/gadgets/pull/3/files?w=1' }, [own, task]);
+    assert.equal(lenient.pr, task, 'the linked entry is returned, not the caller\'s URL');
+  }
+});
+
+test('resolveDiffOpen: with no such PR linked, auto falls back to Uncommitted and pr says why', () => {
+  const own = { url: 'https://github.com/acme/widgets/pull/7' };
+  assert.deepEqual(resolveDiffOpen({ mode: 'auto' }, []), { mode: 'working-tree', pr: null });
+  assert.deepEqual(resolveDiffOpen({ mode: 'auto', prUrl: 'https://github.com/acme/widgets/pull/8' }, [own]), { mode: 'working-tree', pr: null });
+  assert.deepEqual(resolveDiffOpen({ mode: 'pr' }, undefined), { mode: 'working-tree', pr: null, unavailable: true });
+  assert.deepEqual(resolveDiffOpen({ mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/8' }, [own]), { mode: 'working-tree', pr: null, unavailable: true });
 });

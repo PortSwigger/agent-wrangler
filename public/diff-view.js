@@ -8,7 +8,7 @@ import {
   buildCommentsPayload, draftCount, parseDrafts, isSaveCommentKey,
   diffLineKeys, partitionDrafts, isStaleReply, shouldDeferDiffRender,
   draftKey, rangeSnapshot, draftSpanKeys, dragRange, diffPrLinks,
-  draftStorageKeysForSource, clearSubmittedDraftSource, pairHunkLines,
+  draftStorageKeysForSource, clearSubmittedDraftSource, pairHunkLines, resolveDiffOpen,
 } from './diff.js';
 import {
   noticeEl, fileHeaderEl, hunkHeadEl, binaryEl, lineEl, pairRowEl, editorEl, detachedSectionEl,
@@ -127,18 +127,29 @@ function notifyClosed(card) {
 // Menu / shortcut entry point. Opens the panel for a session (switching if it was
 // showing a different one) and kicks off the first diff request. Idempotent for
 // the same session — a re-request just refreshes.
-export function openDiffPanel(card) {
+// `open` is an extension's `{ mode, prUrl }` (api.openDiff / api.mountSession,
+// 2.6.0), resolved against the session's linked PRs by resolveDiffOpen. It
+// applies even to the session already showing, since the caller asked for that
+// scope; without it the panel opens on Uncommitted as it always has.
+export function openDiffPanel(card, open = null) {
   if (!card) return;
   const alreadyOpenSame = openCard === card;
   const switching = openCard && openCard !== card;
   const previous = openCard;
   openCard = card;
   if (switching) { cancelDrag(); resetSessionState(); clearSubmit(); }
+  const s = sessionByCard(card);
+  sessionLabel = s ? s.label : sessionIdOf(card);
+  prLinks = diffPrLinks(s, taskForSession(s || sessionIdOf(card)));
+  const asked = resolveDiffOpen(open, prLinks);
+  if (asked && alreadyOpenSame) cancelDrag();
   // Reset the mode toggle back to the default on every genuinely fresh open (a new
   // session, or reopening after a close) — but NOT on a redundant re-invoke for the
   // session already showing, which is just a refresh and shouldn't yank the user back
   // to "Uncommitted" mid-review.
-  if (!alreadyOpenSame) { selectedPr = null; applyMode('working-tree'); }
+  if (asked) { selectedPr = asked.pr; applyMode(asked.mode); }
+  else if (!alreadyOpenSame) { selectedPr = null; applyMode('working-tree'); }
+  if (asked?.unavailable) toast(open.prUrl ? 'That PR is not linked to this session; showing uncommitted diff' : 'No linked PR; showing uncommitted diff');
   loadDrafts();
   // Don't reset `sending` on a re-open of the SAME session while a submit is still
   // genuinely outstanding — otherwise the reopened panel would re-enable Send and
@@ -147,9 +158,6 @@ export function openDiffPanel(card) {
   if (!(sending && submitCard === card)) sending = false;
   sendError = null; persistError = null; activeKey = null;
   pendingDiff = null; inFlight = false; clearTimeout(inFlightTimer);
-  const s = sessionByCard(card);
-  sessionLabel = s ? s.label : sessionIdOf(card);
-  prLinks = diffPrLinks(s, taskForSession(s || sessionIdOf(card)));
   renderPrModeButtons();
   applyMode(diffMode);
   updateSubText();

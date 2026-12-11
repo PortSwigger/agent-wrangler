@@ -1,6 +1,7 @@
 import { parseCombo } from './keybindings.js';
 import { canOpenPath, fileTypes } from './file-types.js';
 import { actingAs, warnLegacy } from './legacy-surface.js';
+import { DIFF_OPEN_MODES } from './diff.js';
 // The client half of the extensions API: named slots an extension's client
 // module (served from /ext/<id>/, see extensions.js) contributes DOM into, and
 // the one place the board renders those contributions from. A leaf — no DOM at
@@ -507,6 +508,9 @@ export function createSlots({ document, storage, onError = (...a) => console.err
   //             panel never opened (a restore the server refused), or if a
   //             later openSession/openDiff superseded the request first. A
   //             throwing onClose is reported, the same as a throwing listener.
+  //             `{ mode, prUrl }` (2.6.0) opens it on that scope: 'uncommitted',
+  //             'branch', 'pr' (prUrl, else the first linked PR) or 'auto' (the
+  //             same, falling back to Uncommitted when no such PR is linked).
   //   mountSession — the board's own session panel (header and its controls,
   //             the extension panel sections, chat, terminal and diff) shown
   //             INSIDE the extension's element instead of beside the grid
@@ -526,8 +530,9 @@ export function createSlots({ document, storage, onError = (...a) => console.err
   //             Terminal, and so does `show(id, { view: 'diff' })`; once, for
   //             that show, not every time the view comes back on screen. Any
   //             other view is reported and ignored, so the panel opens as it
-  //             would without one. Refused (null) for a non-element or a
-  //             non-id, like openSession.
+  //             would without one. With it, `mode` and `prUrl` (2.6.0) pick the
+  //             scope the Diff opens on, as for openDiff. Refused (null) for a
+  //             non-element or a non-id, like openSession.
   //   openTask — the task counterpart of openSession (1.24.0): show this task's
   //             tile, out of the tray if it was minimised, scrolled into view
   //             and pulsed. Returns whether the task is on the live board; an
@@ -581,16 +586,44 @@ export function createSlots({ document, storage, onError = (...a) => console.err
   // since the announcement can arrive after a contribution has mounted.
   function apiFor(extId, baseApi) {
     if (!apis.has(extId)) {
+      const shown = (value) => {
+        try { return JSON.stringify(value) ?? String(value); } catch { return typeof value; }
+      };
       // The view a mountSession show opens on: only 'diff' (1.45.0); null is the
       // session's own Chat/Terminal, and anything else is reported and dropped.
       const embedView = (opts, what) => {
         const view = isPlainObject(opts) ? opts.view : undefined;
         if (view == null) return null;
         if (view === 'diff') return view;
-        let shown;
-        try { shown = JSON.stringify(view) ?? String(view); } catch { shown = typeof view; }
-        onError(`[ext:${extId}] ${what} view ignored: expected 'diff', got ${shown}`);
+        onError(`[ext:${extId}] ${what} view ignored: expected 'diff', got ${shown(view)}`);
         return null;
+      };
+      // The scope a diff opens on (2.6.0): `{ mode, prUrl }` with mode one of
+      // DIFF_OPEN_MODES, or null to open as it always has (Uncommitted). A bad
+      // mode is reported and dropped whole; a bad prUrl alone is dropped.
+      const diffOpen = (opts, what) => {
+        if (!isPlainObject(opts)) return null;
+        const { mode, prUrl } = opts;
+        if (mode == null) {
+          if (prUrl != null) onError(`[ext:${extId}] ${what} prUrl ignored: it needs a mode ('pr' or 'auto')`);
+          return null;
+        }
+        if (!DIFF_OPEN_MODES.includes(mode)) {
+          onError(`[ext:${extId}] ${what} mode ignored: expected one of ${DIFF_OPEN_MODES.map((m) => `'${m}'`).join(', ')}, got ${shown(mode)}`);
+          return null;
+        }
+        if (prUrl == null) return { mode, prUrl: null };
+        if (typeof prUrl === 'string' && prUrl.trim()) return { mode, prUrl };
+        onError(`[ext:${extId}] ${what} prUrl ignored: expected a pull request URL, got ${shown(prUrl)}`);
+        return { mode, prUrl: null };
+      };
+      // mountSession's `{ view, mode, prUrl }`: the scope only means something
+      // when the show opens on the diff.
+      const embedOpts = (opts, what) => {
+        const view = embedView(opts, what);
+        if (view) return { view, open: diffOpen(opts, what) };
+        if (isPlainObject(opts) && (opts.mode != null || opts.prUrl != null)) onError(`[ext:${extId}] ${what} mode and prUrl ignored: they need view: 'diff'`);
+        return { view: null, open: null };
       };
       // openExtFile takes an extension id; only the bound openFile below may reach it.
       const { openExtFile: _bound, actOnDeck: _actOnDeck, board: _board, railButtons: _rail, sessionPanel: _panel, ...exposed } = baseApi;
@@ -731,6 +764,7 @@ export function createSlots({ document, storage, onError = (...a) => console.err
             onClose: onClose && (() => {
               try { onClose(); } catch (err) { onError(`[ext:${extId}] openDiff onClose threw: ${err?.message || err}`); }
             }),
+            open: diffOpen(opts, 'openDiff'),
           });
         },
         mountSession: (el, sessionId, opts) => {
@@ -748,7 +782,7 @@ export function createSlots({ document, storage, onError = (...a) => console.err
             onMaximize: onMaximize && ((on) => {
               try { onMaximize(on); } catch (err) { onError(`[ext:${extId}] mountSession onMaximize threw: ${err?.message || err}`); }
             }),
-            view: embedView(opts, 'mountSession'),
+            ...embedOpts(opts, 'mountSession'),
           });
           if (!handle) return null;
           return Object.freeze({
@@ -758,7 +792,7 @@ export function createSlots({ document, storage, onError = (...a) => console.err
                 onError(`[ext:${extId}] mountSession show refused: expected a session id, got ${JSON.stringify(id)}`);
                 return false;
               }
-              return handle.show(id, { view: embedView(showOpts, 'mountSession show') });
+              return handle.show(id, embedOpts(showOpts, 'mountSession show'));
             },
             unmount: () => handle.unmount(),
           });

@@ -41,6 +41,45 @@ export function diffPrLinks(session, task) {
   return out;
 }
 
+// The public names of the panel's scopes, as an extension asks for them
+// (api.openDiff / api.mountSession, 2.6.0), against the internal mode each
+// shows. 'auto' is resolved by resolveDiffOpen.
+export const DIFF_OPEN_MODES = Object.freeze(['auto', 'pr', 'branch', 'uncommitted']);
+
+const GITHUB_PR_RE = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+
+// The same leniency as the server's linkMatches: two GitHub pull URLs match on
+// repo and number, so a trailing slash or a query string makes no difference.
+function samePr(link, url) {
+  const want = String(url || '').trim();
+  if (!want) return false;
+  const a = GITHUB_PR_RE.exec(String(link.url || '').trim());
+  const b = GITHUB_PR_RE.exec(want);
+  if (a && b) return a[1] === b[1] && a[2] === b[2];
+  return String(link.url || '').trim() === want;
+}
+
+// What the panel opens on for an extension's `{ mode, prUrl }`, given the
+// session's linked PRs (diffPrLinks order: the session's own before its
+// task's). Returns `{ mode, pr }`: mode is the internal 'working-tree',
+// 'branch' or 'pr', and pr is the LINKED entry (never the caller's URL), so the
+// server's linked-PR check still decides what may be fetched. 'pr' and 'auto'
+// open `prUrl` when it is given, else the first linked PR. When that PR is not
+// linked, 'auto' falls back to Uncommitted, and so does 'pr', with `unavailable`
+// set for the panel to say why. Null means no request (or an unknown mode): the
+// panel opens as it always has.
+export function resolveDiffOpen(request, prLinks) {
+  const mode = request?.mode;
+  if (!DIFF_OPEN_MODES.includes(mode)) return null;
+  if (mode === 'uncommitted') return { mode: 'working-tree', pr: null };
+  if (mode === 'branch') return { mode: 'branch', pr: null };
+  const links = Array.isArray(prLinks) ? prLinks : [];
+  const prUrl = typeof request.prUrl === 'string' && request.prUrl.trim() ? request.prUrl : null;
+  const pr = prUrl ? links.find((l) => samePr(l, prUrl)) : links[0];
+  if (pr) return { mode: 'pr', pr };
+  return mode === 'pr' ? { mode: 'working-tree', pr: null, unavailable: true } : { mode: 'working-tree', pr: null };
+}
+
 // A diff line's review "side" follows the GitHub convention: a deletion is
 // addressed on the OLD file (its newLine is null), everything else (an addition
 // or an unchanged context line) on the NEW file. One place so the renderer's
