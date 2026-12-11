@@ -1777,9 +1777,11 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   Only linked PRs can be shown: `prUrl` picks among the session's and its
   task's PR links and never fetches an arbitrary URL. The mode applies to that
   open, even when the panel is already showing that session; the human can
-  switch scope afterwards as usual. An unknown `mode` is reported and ignored
-  (the panel opens on Uncommitted), and so is a `prUrl` without a mode or one
-  that is not a non-empty string. `onClose` works with any mode. An older board
+  switch scope afterwards as usual. An unknown `mode` is reported and ignored,
+  so the panel opens as it does without one: on Uncommitted when it opens
+  fresh, and on its current scope when it is already showing that session. A
+  `prUrl` without a mode, or one that is not a non-empty string, is reported
+  and ignored too. `onClose` works with any mode. An older board
   ignores the options and opens on Uncommitted, so a manifest that needs the
   scope declares `^2.6.0`; one that only prefers it can keep its range.
 - **`task.button` (2.2.0) is a value slot for a task tile's title bar.** A
