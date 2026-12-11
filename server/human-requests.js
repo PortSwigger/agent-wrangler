@@ -120,16 +120,29 @@ function sameContent(a, b) {
     === JSON.stringify([b.kind, b.title, b.body, b.options, b.urgency, b.open]);
 }
 
+function checkAnswer(options, { optionId = null, text = null } = {}, where) {
+  if (has(optionId) && !isStr(optionId)) throw new TypeError(`${where}: optionId must be a string`);
+  if (has(text) && !isStr(text)) throw new TypeError(`${where}: text must be a string`);
+  const choice = optionId || null;
+  const note = text?.trim() || null;
+  if (choice && !options.some((o) => o.id === choice)) throw new TypeError(`${where}: "${choice}" is not one of this request's options`);
+  if (note && note.length > L.answerText) throw new TypeError(`${where}: text must be at most ${L.answerText} characters`);
+  if (!choice && !note) throw new TypeError(`${where}: ${options.length ? 'choose an option or give text' : 'the answer needs text'}`);
+  return { optionId: choice, text: note };
+}
+
 function restore(raw) {
   try {
     if (!raw || !isStr(raw.id) || !/^hrq_[a-f0-9]{12}$/.test(raw.id) || !isStr(raw.extId) || !raw.extId) return null;
     if (!HUMAN_REQUEST_STATES.includes(raw.state)) return null;
     checkKey(raw.key, 'restore');
     const content = checkContent(raw, 'restore', { partial: false });
-    const answer = raw.state === 'answered' && raw.answer && typeof raw.answer === 'object'
-      ? { optionId: isStr(raw.answer.optionId) ? raw.answer.optionId : null, text: isStr(raw.answer.text) ? raw.answer.text : null, at: Number(raw.answer.at) || 0, by: isStr(raw.answer.by) ? raw.answer.by : null }
-      : null;
-    if (raw.state === 'answered' && !answer) return null;
+    let answer = null;
+    if (raw.state === 'answered') {
+      if (!raw.answer || typeof raw.answer !== 'object') return null;
+      const checked = checkAnswer(content.options, raw.answer, 'restore');
+      answer = { ...checked, at: Number(raw.answer.at) || 0, by: isStr(raw.answer.by) ? raw.answer.by : null };
+    }
     const dismissed = raw.state === 'dismissed' && raw.dismissed && typeof raw.dismissed === 'object'
       ? { at: Number(raw.dismissed.at) || 0, by: isStr(raw.dismissed.by) ? raw.dismissed.by : null }
       : null;
@@ -151,10 +164,15 @@ export function createHumanRequestStore({ file = null, bus = null, onError = () 
   const slot = (extId, key) => `${extId}\u0000${key}`;
   if (file) {
     const saved = readJsonOrLoud(file, 'extension human requests');
+    const ids = new Set();
     for (const raw of Array.isArray(saved?.requests) ? saved.requests : []) {
       const r = restore(raw);
-      if (r && !byKey.has(slot(r.extId, r.key))) byKey.set(slot(r.extId, r.key), r);
-      else if (!r) onError('[human-requests] dropped an unreadable saved request', raw?.id ?? null);
+      if (!r) onError('[human-requests] dropped an unreadable saved request', raw?.id ?? null);
+      else if (ids.has(r.id) || byKey.has(slot(r.extId, r.key))) onError('[human-requests] dropped a duplicate saved request', r.id);
+      else {
+        ids.add(r.id);
+        byKey.set(slot(r.extId, r.key), r);
+      }
     }
   }
 
@@ -250,15 +268,9 @@ export function createHumanRequestStore({ file = null, bus = null, onError = () 
       const r = findById(id);
       if (!r) throw new Error(`${where}: unknown request ${id}`);
       if (r.state !== 'open') throw new Error(`${where}: request ${id} is ${r.state}`);
-      if (has(optionId) && !isStr(optionId)) throw new TypeError(`${where}: optionId must be a string`);
-      if (has(text) && !isStr(text)) throw new TypeError(`${where}: text must be a string`);
-      const choice = optionId || null;
-      const note = text?.trim() || null;
-      if (choice && !r.options.some((o) => o.id === choice)) throw new TypeError(`${where}: "${choice}" is not one of this request's options`);
-      if (note && note.length > L.answerText) throw new TypeError(`${where}: text must be at most ${L.answerText} characters`);
-      if (!choice && !note) throw new TypeError(`${where}: ${r.options.length ? 'choose an option or give text' : 'the answer needs text'}`);
+      const checked = checkAnswer(r.options, { optionId, text }, where);
       const at = now();
-      const answered = { ...r, state: 'answered', answer: { optionId: choice, text: note, at, by }, updatedAt: at };
+      const answered = { ...r, state: 'answered', answer: { ...checked, at, by }, updatedAt: at };
       commit((m) => m.set(slot(r.extId, r.key), answered));
       announce('answered', answered);
       return project(answered);

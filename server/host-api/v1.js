@@ -769,7 +769,10 @@ const humanQueue = ({ id, humanRequests, humanRequestBus, extensionInfo = (extId
       get: (requestId) => withExtension(humanRequests.byId(requestId)),
       answer: (requestId, answer) => withExtension(humanRequests.answer(requestId, answer, id)),
       dismiss: (requestId) => withExtension(humanRequests.dismiss(requestId, id)),
-      onChange: (fn) => subscribe(humanRequestBus, 'queue', id, (change) => fn(deepFreeze({ type: change.type, request: withExtension(change.request) })), 'humanQueue.onChange'),
+      onChange: (fn) => {
+        if (typeof fn !== 'function') throw new TypeError('humanQueue.onChange: handler must be a function');
+        return humanRequestBus.on('queue', (change) => fn(deepFreeze({ type: change.type, request: withExtension(change.request) })), id);
+      },
     },
   };
 };

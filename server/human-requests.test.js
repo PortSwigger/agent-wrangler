@@ -280,10 +280,41 @@ test('only declared capabilities appear on the facade', (t) => {
   assert.equal('humanQueue' in hostFor('x', ['human:request']), false);
   assert.equal('humanRequests' in hostFor('x', ['human:queue']), false);
   assert.throws(() => hostFor('x', ['human:request']).humanRequests.onChange('nope'), /handler must be a function/);
+  assert.throws(() => hostFor('x', ['human:queue']).humanQueue.onChange('nope'), /handler must be a function/);
 });
 
 test('hrefFor builds the extension view hash', () => {
   assert.equal(hrefFor('hive', null), null);
   assert.equal(hrefFor('hive', { view: 'overview', params: {} }), '#view=ext:hive:overview');
   assert.equal(hrefFor('hive', { view: 'overview', params: { q: 'a b&c' } }), '#view=ext:hive:overview&q=a+b%26c');
+});
+
+test('restore drops a request whose id another saved request already has', (t) => {
+  const { file } = setup(t);
+  const store = createHumanRequestStore({ file });
+  const alpha = store.raise('alpha', { key: 'a', kind: 'question', title: 'A?' });
+  store.raise('beta', { key: 'b', kind: 'question', title: 'B?' });
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  saved.requests[1].id = alpha.id;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const dropped = [];
+  const restarted = createHumanRequestStore({ file, onError: (msg) => dropped.push(msg) });
+  assert.deepEqual(restarted.all().map((r) => `${r.extId}:${r.key}`), ['alpha:a']);
+  assert.match(dropped.join(), /duplicate/);
+});
+
+test('restore drops an answered request whose answer is malformed', (t) => {
+  const { file } = setup(t);
+  const store = createHumanRequestStore({ file });
+  const r = store.raise('hive', upgrade);
+  store.answer(r.id, { optionId: 'upgrade' });
+  const base = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const answer of [{}, [], { optionId: 'nope' }, { optionId: 7 }, { text: '   ' }, { text: 'x'.repeat(4001) }, null]) {
+    const saved = structuredClone(base);
+    saved.requests[0].answer = answer;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const dropped = [];
+    assert.deepEqual(createHumanRequestStore({ file, onError: (msg) => dropped.push(msg) }).all(), [], JSON.stringify(answer));
+    assert.equal(dropped.length, 1);
+  }
 });
