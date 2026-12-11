@@ -8,7 +8,7 @@ import {
   buildCommentsPayload, draftCount, parseDrafts, isSaveCommentKey,
   diffLineKeys, partitionDrafts, isStaleReply, shouldDeferDiffRender,
   draftKey, rangeSnapshot, draftSpanKeys, dragRange, diffPrLinks,
-  draftStorageKeysForSource, clearSubmittedDraftSource, pairHunkLines, resolveDiffOpen,
+  draftStorageKeysForSource, clearSubmittedDraftSource, pairHunkLines, resolveDiffOpen, diffOpenRequest,
 } from './diff.js';
 import {
   noticeEl, fileHeaderEl, hunkHeadEl, binaryEl, lineEl, pairRowEl, editorEl, detachedSectionEl,
@@ -112,6 +112,10 @@ export function isDiffPanelOpen() { return openCard !== null; }
 // selection moves to a *different* session (the diff is a supporting view of one
 // session's terminal, so a stale diff shouldn't linger over another).
 export function diffPanelCard() { return openCard; }
+
+// The `{ mode, prUrl }` that reopens the panel on the scope it shows now, or
+// null when closed.
+export function diffPanelScope() { return openCard === null ? null : diffOpenRequest(diffMode, selectedPr); }
 
 // Told the card key of every panel that closes — by closeDiffPanel, or by
 // openDiffPanel switching to another session, which closes the first one's panel

@@ -958,6 +958,56 @@ test('an embedded show with view: diff opens a live or dormant session on its di
   assert.deepEqual(app.log, ['resume:d1/D', 'diff:d1/D', 'render:d1/D']);
 });
 
+// The embed's view went off screen (the human went to the grid) and came back:
+// sessionEmbed parks (release) and unparks (show) the same owner.
+function embedParkHarness(diffCard, scope) {
+  const log = [];
+  let open = diffCard;
+  const app = loadApp(
+    ['function releaseEmbeddedSession(o) {', 'function showEmbeddedSession(card, o) {', 'function applyEmbedView(o) {', 'function setPendingSelect(card) {', 'function setPendingLink(sessionId) {'],
+    ['releaseEmbeddedSession', 'showEmbeddedSession'],
+    `let selectionBeforeView = null; let pendingSelect = null; let selectedCard = 'd1/L'; let latestSessions = []; ${CARD_PRELUDE} latestSessions = stamp([{ sessionId: 'L', managed: true }]);`,
+    {
+      cardKey, sessionIdOf,
+      document: { querySelector: () => ({ classList: { add() {}, remove() {} } }), getElementById: () => ({}) },
+      resumeDormant: (sid) => log.push(`resume:${sid}`),
+      selectSession: (sid) => log.push(`select:${sid}`),
+      deselectSession: () => log.push('deselect'),
+      hideSidebar: () => {},
+      isDiffPanelOpen: () => open !== null,
+      diffPanelCard: () => open,
+      diffPanelScope: () => (open ? scope : null),
+      closeDiffPanel: () => { open = null; log.push('close-diff'); },
+      showSidebar: () => {},
+      send: (f) => log.push(`send:${f.type}:${f.sessionId}`),
+      openDiffPanel: (sid, o) => { open = sid; log.push(o ? `diff:${sid}:${o.mode}:${o.prUrl}` : `diff:${sid}`); },
+      renderPanel: (sid) => log.push(`render:${sid}`),
+    },
+  );
+  return { ...app, log };
+}
+
+test('an embedded panel left on Diff reopens on Diff, on the same scope, after a trip to the grid', () => {
+  const prUrl = 'https://github.com/acme/widgets/pull/7';
+  const app = embedParkHarness('d1/L', { mode: 'pr', prUrl });
+  const o = { sessionId: 'L', card: 'd1/L', view: null, open: null, wrap: null };
+  app.releaseEmbeddedSession(o);
+  app.showEmbeddedSession(o.card, o);
+  assert.deepEqual(app.log, ['close-diff', 'deselect', 'select:d1/L', `diff:d1/L:pr:${prUrl}`, 'render:d1/L']);
+  assert.equal(o.view, null, 'applied once');
+});
+
+test('an embedded panel left on Chat/Terminal, or with another session\'s diff open, comes back without a diff', () => {
+  for (const diffCard of [null, 'd1/OTHER']) {
+    const app = embedParkHarness(diffCard, { mode: 'branch', prUrl: null });
+    const o = { sessionId: 'L', card: 'd1/L', view: null, open: null, wrap: null };
+    app.releaseEmbeddedSession(o);
+    app.showEmbeddedSession(o.card, o);
+    assert.deepEqual(app.log.filter((l) => l.startsWith('diff:')), []);
+    assert.equal(o.view, null);
+  }
+});
+
 test('openDiff on a live card lands on it, then opens its diff panel and reports the close', () => {
   const app = boardOpenHarness([{ sessionId: 'S1' }]);
   app.state.maximized = true;

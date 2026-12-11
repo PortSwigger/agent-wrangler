@@ -7,6 +7,7 @@ import {
   rangeSnapshot, rangeLabel, draftAnchoredAt, draftSpanKeys, dragRange,
   diffPrLinks, draftStorageKeysForSource, clearSubmittedDraftSource, pairHunkLines,
   resolveDiffOpen,
+  diffOpenRequest,
 } from './diff.js';
 
 test('draftsStorageKey: namespaced per session id', () => {
@@ -409,4 +410,13 @@ test('resolveDiffOpen: with no such PR linked, auto falls back to Uncommitted an
   assert.deepEqual(resolveDiffOpen({ mode: 'auto', prUrl: 'https://github.com/acme/widgets/pull/8' }, [own]), { mode: 'working-tree', pr: null });
   assert.deepEqual(resolveDiffOpen({ mode: 'pr' }, undefined), { mode: 'working-tree', pr: null, unavailable: true });
   assert.deepEqual(resolveDiffOpen({ mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/8' }, [own]), { mode: 'working-tree', pr: null, unavailable: true });
+});
+
+test('diffOpenRequest: the scope the panel shows reopens on the same scope', () => {
+  const own = { url: 'https://github.com/acme/widgets/pull/7' };
+  const task = { url: 'https://github.com/acme/gadgets/pull/3' };
+  for (const [mode, pr] of [['working-tree', null], ['branch', null], ['pr', own], ['pr', task]]) {
+    assert.deepEqual(resolveDiffOpen(diffOpenRequest(mode, pr), [own, task]), { mode, pr });
+  }
+  assert.deepEqual(diffOpenRequest('pr', null), { mode: 'uncommitted', prUrl: null });
 });

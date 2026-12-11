@@ -19,7 +19,8 @@
 //
 // `view` (1.45.0, only 'diff' so far) is the view the NEXT show opens on, held on
 // the owner as `o.view` for app.js to apply and clear: one-shot, so the view
-// coming back on screen (unpark) reopens wherever the human left it, not on it.
+// coming back on screen (unpark) reopens wherever the human left it, not on it
+// (app.js's `release` sets them again when the human left it on Diff).
 // `open` (2.6.0) rides with it: the `{ mode, prUrl }` that Diff opens on, held
 // as `o.open` and cleared with `o.view`.
 //
