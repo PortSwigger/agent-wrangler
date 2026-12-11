@@ -80,6 +80,14 @@ export function resolveDiffOpen(request, prLinks) {
   return mode === 'pr' ? { mode: 'working-tree', pr: null, unavailable: true } : { mode: 'working-tree', pr: null };
 }
 
+// The reverse of resolveDiffOpen: the `{ mode, prUrl }` request that reopens
+// the panel on the scope it shows now (internal mode, selected linked PR).
+export function diffOpenRequest(mode, pr) {
+  if (mode === 'branch') return { mode: 'branch', prUrl: null };
+  if (mode === 'pr' && pr?.url) return { mode: 'pr', prUrl: pr.url };
+  return { mode: 'uncommitted', prUrl: null };
+}
+
 // A diff line's review "side" follows the GitHub convention: a deletion is
 // addressed on the OLD file (its newLine is null), everything else (an addition
 // or an unchanged context line) on the NEW file. One place so the renderer's

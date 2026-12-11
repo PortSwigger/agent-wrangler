@@ -82,7 +82,7 @@ import { createPrLinkProvider } from './pr-links.js';
 import { createBoardOpen } from './board-open.js';
 import { onBoard } from './off-board.js';
 import { clearableSessions } from './clear-statuses.js';
-import { openDiffPanel, toggleDiffPanel, closeDiffPanel, isDiffPanelOpen, diffPanelCard, onDiffPanelClosed, onDiff, onDiffCommentsResult, setDiffFullscreen, setDiffPanelWidth } from './diff-view.js';
+import { openDiffPanel, toggleDiffPanel, closeDiffPanel, isDiffPanelOpen, diffPanelCard, diffPanelScope, onDiffPanelClosed, onDiff, onDiffCommentsResult, setDiffFullscreen, setDiffPanelWidth } from './diff-view.js';
 import { openUsagePanel, onUsage } from './usage.js';
 import { initSearchView, onEnterSearchView, onSearchResults, onSearchStatus, onAdopted, onAdoptFailed, clearSearch, refreshSearchTaskFilter } from './search.js';
 import { CODEX_POLICY_FALLBACK, syncCodexPolicyControls, fillCodexPolicyControls, readCodexPolicyControls } from './codex-policy-field.js';
@@ -568,13 +568,21 @@ const sessionEmbed = createSessionEmbed({
   }),
   show: showEmbeddedSession,
   cardOf,
-  release: (o) => {
-    if (isDiffPanelOpen()) closeDiffPanel();
-    if (pendingSelect === o.card) pendingSelect = null;
-    if (selectedCard) deselectSession(); else hideSidebar();
-    document.querySelector('main').classList.remove('session-embedded');
-  },
+  release: releaseEmbeddedSession,
 });
+
+// Let go of the lent panel: parked (its view went off screen) or dropped. A
+// diff open on the embed's session is kept as the owner's next view, on the
+// scope it showed, so unpark reopens on Diff where the human left it.
+function releaseEmbeddedSession(o) {
+  if (isDiffPanelOpen()) {
+    if (diffPanelCard() === o.card) { o.view = 'diff'; o.open = diffPanelScope(); }
+    closeDiffPanel();
+  }
+  if (pendingSelect === o.card) pendingSelect = null;
+  if (selectedCard) deselectSession(); else hideSidebar();
+  document.querySelector('main').classList.remove('session-embedded');
+}
 
 // A live session is selected as a card click would; a dormant one is resumed
 // first, as its card does; one that is not on the board at all (archived) is
