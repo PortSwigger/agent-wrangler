@@ -1762,6 +1762,28 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   route, so an extension can reopen whatever the reader left. It never fires if
   the panel never opened (a refused restore) or a later `openSession`/`openDiff`
   replaced the request first.
+  **`api.openDiff(sessionId, { mode, prUrl })`** (2.6.0) opens the panel on a
+  chosen scope instead of Uncommitted. `mode` is one of:
+  - `'uncommitted'`: uncommitted changes, as the panel opens without a mode.
+  - `'branch'`: the full branch against its remote base (**Full branch**).
+  - `'pr'`: a linked pull request's diff. `prUrl` names which one, matched on
+    repo and number, so a trailing path or query string is fine. Without
+    `prUrl` it is the first PR linked to the session, else to its task. If no
+    such PR is linked, the panel opens on Uncommitted and toasts why.
+  - `'auto'`: the same PR as `'pr'` when one is linked, and Uncommitted
+    otherwise, without a toast. This is the choice for a "view changes" menu
+    item that should show the PR when there is one.
+
+  Only linked PRs can be shown: `prUrl` picks among the session's and its
+  task's PR links and never fetches an arbitrary URL. The mode applies to that
+  open, even when the panel is already showing that session; the human can
+  switch scope afterwards as usual. An unknown `mode` is reported and ignored,
+  so the panel opens as it does without one: on Uncommitted when it opens
+  fresh, and on its current scope when it is already showing that session. A
+  `prUrl` without a mode, or one that is not a non-empty string, is reported
+  and ignored too. `onClose` works with any mode. An older board
+  ignores the options and opens on Uncommitted, so a manifest that needs the
+  scope declares `^2.6.0`; one that only prefers it can keep its range.
 - **`task.button` (2.2.0) is a value slot for a task tile's title bar.** A
   contribution carries `button(task, graph, api)`, which gets the same subject as
   `task.action` and returns `{ title, icon, run }` or `null` for that tile. Core
@@ -2787,6 +2809,12 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   other `view` is reported and ignored. An older board ignores the option and opens on Chat or
   Terminal as before, so a manifest that needs it declares `^1.45.0`; one that only prefers it
   can keep its range and let older boards open as they always have.
+- **`mode` and `prUrl` with `view: 'diff'`** (2.6.0): `mountSession(el, sessionId, { view: 'diff',
+  mode, prUrl })` and `handle.show(id, { view: 'diff', mode, prUrl })` open the embedded **Diff** on
+  that scope, with the same modes and fallbacks as `api.openDiff`. For example, `{ view: 'diff',
+  mode: 'auto', prUrl }` shows the work's PR if it is linked, and its uncommitted changes
+  otherwise. Like `view`, the scope applies to that one show. `mode` or `prUrl` without `view:
+  'diff'` is reported and ignored. A manifest that needs it declares `^2.6.0`.
 - **Manifest `themes`** (1.43.0) contributes themes to the Settings theme picker. The loader
   validates that the path resolves inside the manifest's `dir` and stages `{ id, dir }` on
   `themeDirs` for an ENABLED extension only, kept in list order so a re-enable does not change

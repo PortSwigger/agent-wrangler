@@ -673,7 +673,11 @@ import semver from 'semver';
 // Agent Wrangler itself out of date) and `api.updateStatus.openSettings(tab)`
 // (Settings on Updates or Extensions). Board halves feature-detect them or
 // declare `^2.5.0`.
-export const HOST_API_VERSION = '2.5.0';
+// 2.6.0 adds, client side only, `{ mode, prUrl }` on `api.openDiff` and on
+// `api.mountSession`'s `view: 'diff'` (and its handle's show): the scope the diff
+// opens on, 'uncommitted', 'branch', 'pr' or 'auto'. An older board ignores it
+// and opens on Uncommitted, so board halves that need it declare `^2.6.0`.
+export const HOST_API_VERSION = '2.6.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';

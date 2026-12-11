@@ -6,8 +6,14 @@ test('a pending request is claimed once, by the card it was for', () => {
   const b = createBoardOpen();
   const onClose = () => {};
   b.request('s1', { diff: true, onClose });
-  assert.deepEqual(b.claim('s1'), { card: 's1', diff: true, onClose });
+  assert.deepEqual(b.claim('s1'), { card: 's1', diff: true, onClose, open: null });
   assert.equal(b.claim('s1'), null, 'already claimed');
+});
+
+test('a pending request carries the scope its diff opens on', () => {
+  const b = createBoardOpen();
+  b.request('s1', { diff: true, open: { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' } });
+  assert.deepEqual(b.claim('s1').open, { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' });
 });
 
 test('another card selected first drops the pending request', () => {

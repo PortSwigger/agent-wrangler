@@ -174,6 +174,23 @@ test('a view on mount or show is held on the owner for one show, and absent mean
   assert.equal(h.embed.active().view, 'diff');
 });
 
+test('the diff scope rides with view: diff on mount, remount and show, and never without it', () => {
+  const h = harness();
+  const pr = { mode: 'pr', prUrl: 'https://github.com/acme/widgets/pull/7' };
+  const handle = h.embed.mount(h.viewA, 's1', { view: 'diff', open: pr });
+  assert.deepEqual(h.embed.active().open, pr);
+  handle.show('s2', { view: 'diff', open: { mode: 'branch', prUrl: null } });
+  assert.deepEqual(h.embed.active().open, { mode: 'branch', prUrl: null });
+  handle.show('s3', { open: pr });
+  assert.equal(h.embed.active().open, null, 'no view, no scope');
+  h.embed.mount(h.viewA, 's4', { view: 'diff', open: { mode: 'auto', prUrl: null } });
+  assert.deepEqual(h.embed.active().open, { mode: 'auto', prUrl: null });
+  h.embed.mount(h.viewA, 's5');
+  assert.equal(h.embed.active().open, null, 'mounting the same element again resets it');
+  h.embed.mount(h.viewB, 's6', { open: pr });
+  assert.equal(h.embed.active().open, null);
+});
+
 test('a view asked for while parked waits for the view to come back on screen', () => {
   const h = harness();
   h.embed.mount(h.viewA, 's1', { view: 'diff', active: false });
