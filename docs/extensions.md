@@ -698,6 +698,67 @@ toolPolicy: async ({ sid, parentId, task, agent, runtime, reason, host }) => ({
   is off. Persist your own state before an external call: a forced restart or a killed
   process still ends the work.
 
+### Needs you requests from an extension
+
+An extension can ask the human for something without a session to ask from, for
+example when its own data needs an upgrade. Core keeps these requests, so they survive a
+restart and need no board tab open. The extension that draws the Needs you queue shows them,
+and the human's answer goes back to the extension that asked.
+
+| Capability | Host surface |
+| --- | --- |
+| `human:request` (2.7.0) | `host.humanRequests`: `raise(request)`, `update(key, patch)`, `withdraw(key)`, `get(key)`, `list()`, `onChange(fn)`. |
+| `human:queue` (2.7.0) | `host.humanQueue`: `list()`, `get(id)`, `answer(id, { optionId?, text? })`, `dismiss(id)`, `onChange(fn)`. |
+
+A request looks like this:
+
+```js
+host.humanRequests.raise({
+  key: 'store-upgrade',               // yours to choose, unique within your extension
+  kind: 'action',                     // decision, approval, question or action
+  title: 'Upgrade the store',         // one line, at most 120 characters
+  body: 'More detail, at most 8000 characters.',
+  options: [{ id: 'upgrade', label: 'Upgrade', description: 'Optional' }], // at most 6
+  urgency: 'normal',                  // or 'high'
+  open: { view: 'overview', params: { tab: 'setup' } }, // one of your own views, or null
+});
+```
+
+- **Producer.** Everything is scoped to the calling extension: it can read, change or
+  withdraw only its own requests, by `key`. Each request is returned as a frozen
+  object with `id`, `extId`, `key`, the fields above, `state` (`open`, `answered` or
+  `dismissed`), `answer` (`{ optionId, text, at, by }` once answered), `dismissed`
+  (`{ at, by }` once dismissed), `createdAt`, `updatedAt` (milliseconds) and `href`.
+  `href` is `#view=ext:<your id>:<view>` with `params` as query parameters. Core builds
+  it, so it always opens your own view.
+- **`raise`** is idempotent. With an unused key it creates an open request. With the key
+  of an open request it updates that request in place, keeping its `id`, and does
+  nothing when the content is the same. With the key of an answered or dismissed
+  request it returns that request unchanged, so a sweep that raises every minute does
+  not bring back a request the human dismissed. To ask again, `withdraw` first.
+- **`update(key, patch)`** changes the given fields of an open request. It returns
+  `null` for an unknown key and leaves a closed request unchanged.
+- **`withdraw(key)`** removes the request, open or closed, and returns whether there
+  was one. Withdraw when the need goes away.
+- **`onChange(fn)`** hears `{ type: 'answered' | 'dismissed', request }` for your own
+  requests only, and returns an unsubscribe function. Events are not replayed. An
+  answer given while your extension was off is kept on the request, so read `list()`
+  when you activate.
+- An extension holds at most 100 requests. A write that fails throws and changes
+  nothing.
+- **Queue.** `list()` returns every extension's requests, each with `extension: { id,
+  label, active }`; `active` is false while the extension that asked is off or not
+  installed. `answer` needs an option id from the request, text (at most 4000
+  characters), or both, and `dismiss` closes the request unanswered. Both throw for
+  an unknown or closed request and record the queue's extension id as `by`.
+  `onChange(fn)` hears `{ type, request }` for `raised`, `updated`, `answered`,
+  `dismissed` and `withdrawn`. A withdrawn request is gone from `list()`.
+- Request text and answers travel only through these two capabilities, never on
+  `host.events`. Requests live in `human-requests.json` in the data directory.
+- There are no optional capabilities: an older server quarantines a manifest that
+  requires either one. A manifest using them declares `^2.7.0`. At run time,
+  `'humanRequests' in host` is true only when the capability is declared and served.
+
 The remainder is the maintainer reference. Read it before changing `server/extensions/**`,
 `server/host-api/**`, `public/slots.js`, or `public/extensions*.js`.
 

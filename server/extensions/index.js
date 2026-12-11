@@ -104,6 +104,7 @@ export const CAPABILITIES = new Set([
   'agents:headless-tool',
   'operations:run',
   'telemetry:emit',
+  'human:request', 'human:queue',
 ]);
 
 // Capabilities with NO server façade: grants the BROWSER half checks (slots.js

@@ -45,6 +45,7 @@ import { setTmuxBin, sendText, sendKeys } from './tmux-scraper.js';
 import { createPaneDeferral } from './pane-deferral.js';
 import { mergePr } from './pr-status.js';
 import { createPrObservationStore, createPrObservationPoller } from './pr-observations.js';
+import { createHumanRequestStore } from './human-requests.js';
 import { normalisePr, linkMatches } from './mcp/links.js';
 import { shouldOpenBrowser, prStatusPollSeconds, autoAttachPrEnabled, legacyBoardSettings, trustCodexLaunchCwd, trustClaudeLaunchCwd, autoFixPrChecksDefault, suppressNudgedPrToasts, mailWakesDormant, prModelFooterEnabled, defaultSessionCwd, defaultRuntime, codexPolicyDefaults, readConfig, writeConfig, extensionSettings, applyRetiredFlagMigrations, autoUpdateMode, refreshSessionsAfterUpdate } from './config-store.js';
 import { listStyles } from './styles.js';
@@ -294,6 +295,8 @@ const hostApiFor = (id) => hostApis.get(id);
 const coreEvents = createEventBus({ onError: logError, isActive: (id) => hostApis.has(id) && restartBarrier.accepting(), runWork: restartBarrier.run });
 const prObservations = createPrObservationStore({ directory: path.join(DATA_DIR, 'pr-observations'), events: coreEvents, onError: logError });
 const observePrLinks = createPrObservationPoller({ observations: prObservations });
+const humanRequestBus = createEventBus({ onError: logError, isActive: (id) => hostApis.has(id) && restartBarrier.accepting(), runWork: restartBarrier.run });
+const humanRequests = createHumanRequestStore({ file: path.join(DATA_DIR, 'human-requests.json'), bus: humanRequestBus, onError: logError });
 // name -> the instance an extension's store factory returned. Filled by
 // activateExtension below (and emptied by deactivateExtension), never here: an
 // extension can be activated at boot, at an install, or at a settings flip, and
@@ -447,6 +450,12 @@ const extWiring = {
     }),
   }),
   prObservations,
+  humanRequests,
+  humanRequestBus,
+  extensionInfo: (extId) => {
+    const entry = ext.list.find((e) => e.id === extId);
+    return { id: extId, label: entry?.label || extId, active: hostApis.has(extId) };
+  },
   extFiles,
   events: coreEvents,
   telemetry,
@@ -702,6 +711,7 @@ function deactivateExtension(id) {
     logError(`[ext:${id}] deactivate failed`, err);
   }
   coreEvents.offOwner(id);
+  humanRequestBus.offOwner(id);
   extFiles.clear(id);
   // Its events stop being sendable: whatever of them is still queued is
   // dropped at the next send.

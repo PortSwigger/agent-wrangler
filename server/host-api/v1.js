@@ -739,6 +739,41 @@ const telemetryEmit = ({ id, telemetry }) => ({
     : { on: () => false, emit: () => false, ref: () => '0000000000000000', repo: () => 'none', model: () => 'default' },
 });
 
+// Needs you requests an extension raises for the human, kept by core so they
+// survive a restart and reach whichever extension draws the queue. `extId` is
+// FORCED on every producer verb, so an extension can only raise, change, read
+// or withdraw its own requests, and `onChange` hears only its own answers and
+// dismissals. Both subscriptions ride a private bus (never `host.events`), so
+// the request text and the human's answer reach nobody else.
+const subscribe = (bus, name, id, fn, where) => {
+  if (typeof fn !== 'function') throw new TypeError(`${where}: handler must be a function`);
+  return bus.on(name, fn, id);
+};
+
+const humanRequest = ({ id, humanRequests, humanRequestBus }) => ({
+  humanRequests: {
+    raise: (request) => humanRequests.raise(id, request),
+    update: (key, patch) => humanRequests.update(id, key, patch),
+    withdraw: (key) => humanRequests.withdraw(id, key),
+    get: (key) => humanRequests.get(id, key),
+    list: () => humanRequests.list(id),
+    onChange: (fn) => subscribe(humanRequestBus, `owner:${id}`, id, fn, 'humanRequests.onChange'),
+  },
+});
+
+const humanQueue = ({ id, humanRequests, humanRequestBus, extensionInfo = (extId) => ({ id: extId, label: extId, active: false }) }) => {
+  const withExtension = (r) => (r ? deepFreeze({ ...r, extension: { ...extensionInfo(r.extId) } }) : null);
+  return {
+    humanQueue: {
+      list: () => humanRequests.all().map(withExtension),
+      get: (requestId) => withExtension(humanRequests.byId(requestId)),
+      answer: (requestId, answer) => withExtension(humanRequests.answer(requestId, answer, id)),
+      dismiss: (requestId) => withExtension(humanRequests.dismiss(requestId, id)),
+      onChange: (fn) => subscribe(humanRequestBus, 'queue', id, (change) => fn(deepFreeze({ type: change.type, request: withExtension(change.request) })), 'humanQueue.onChange'),
+    },
+  };
+};
+
 export const V1_BUILDERS = {
   'schema:zod': () => ({ schema: { z } }),
   'sessions:read': sessionsRead,
@@ -773,4 +808,6 @@ export const V1_BUILDERS = {
   'agents:headless-tool': agentsHeadlessTool,
   'operations:run': operationsRun,
   'telemetry:emit': telemetryEmit,
+  'human:request': humanRequest,
+  'human:queue': humanQueue,
 };

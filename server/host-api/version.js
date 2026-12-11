@@ -677,7 +677,13 @@ import semver from 'semver';
 // `api.mountSession`'s `view: 'diff'` (and its handle's show): the scope the diff
 // opens on, 'uncommitted', 'branch', 'pr' or 'auto'. An older board ignores it
 // and opens on Uncommitted, so board halves that need it declare `^2.6.0`.
-export const HOST_API_VERSION = '2.6.0';
+// 2.7.0 adds `human:request` (host.humanRequests: raise, update, withdraw, get,
+// list, onChange) and `human:queue` (host.humanQueue: list, get, answer,
+// dismiss, onChange): Needs you requests an extension raises, kept by core in
+// human-requests.json and drawn by whichever extension holds the queue. An older
+// server quarantines the unknown capabilities, so a manifest declaring either
+// declares `^2.7.0`.
+export const HOST_API_VERSION = '2.7.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';
