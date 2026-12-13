@@ -321,7 +321,10 @@
           <span class="mode-segment-desc">Issue to PR autopilot.</span>
         </button>
       </div>
-      <label id="m-intent-label">Intent / first prompt</label>
+      <div class="intent-label-row">
+        <label id="m-intent-label" for="m-intent">Intent / first prompt</label>
+        <button type="button" id="m-intent-copy" class="ghost intent-copy-btn" title="Copy the prompt to the clipboard">Copy prompt</button>
+      </div>
       <textarea id="m-intent" rows="12" placeholder="What should the agent work on?"></textarea>
       <div id="m-intent-attachments" class="chat-attachments" hidden></div>
       <!-- The three `dispatch.field` anchor hosts (public/slots.js), filled by
