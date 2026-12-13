@@ -15,6 +15,7 @@ import { taskContentHeight, watchTaskScrollEdges } from './task-scroll.js';
 import { createAdditionalFolders } from './additional-folders.js';
 import { runtimeHasLocation } from './dispatch-repos.js';
 import { createDispatchWaiter } from './dispatch-waiter.js';
+import { storedPrompt, copyPromptText, createLaunchDraft } from './copy-prompt.js';
 import { focusReturnTarget } from './terminal-dialog.js';
 import {
   gridRowHeight, fittedSpan, spanForHeight,
@@ -808,6 +809,8 @@ let wtLastCwd = null;      // cwd wtValidation belongs to (stale once cwd change
 let wtPending = false;     // a worktree dispatch is awaiting ack
 // The promise behind api.openDispatch() (dispatch-waiter.js holds the rules).
 const dispatchWaiter = createDispatchWaiter();
+const launchDraft = createLaunchDraft();
+const copyPrompt = (text) => copyPromptText(text, { toast });
 
 // Available agents + their models, replaced by the server's `agents` message on
 // connect (the lists are the server's live model catalogs — never copied here).
@@ -3149,6 +3152,7 @@ function openCardMenu(card, x, y) {
     ...(!snoozed ? [{ label: 'Peer review session…', icon: PLUS_ICON, action: 'session.dispatch', run: () => peerReviewSession(sessionId) }] : []),
     { label: 'View diff', icon: DIFF_ICON, action: 'session.view-diff', trailing: KBD_DIFF, run: () => openDiffPanel(card) },
     { label: 'Copy reference', icon: COPY_ICON, run: () => copySessionReference(s) },
+    ...(storedPrompt(s) ? [{ label: 'Copy prompt', icon: COPY_ICON, run: () => copyPrompt(storedPrompt(s)) }] : []),
     ...(s.exitOutput ? [{ label: 'Show last output', icon: ROBOT_ICON, run: () => selectSession(card) }] : []),
     { sep: true },
     ...(snoozed ? [
@@ -3212,6 +3216,8 @@ function openActionsMenu(card, x, y) {
     // the handler's own error) and doesn't care whether the panel is showing Chat or
     // Terminal for this session.
     ...(s.cwd ? [{ label: 'Open terminal', icon: TERMINAL_ICON, action: 'session.open-terminal', trailing: KBD_TERMINAL, run: () => send({ type: 'open-terminal-for-session', sessionId }) }] : []),
+    { label: 'Copy reference', icon: COPY_ICON, run: () => copySessionReference(s) },
+    ...(storedPrompt(s) ? [{ label: 'Copy prompt', icon: COPY_ICON, run: () => copyPrompt(storedPrompt(s)) }] : []),
     isAsleep(s)
       ? { label: 'Unsnooze', icon: CLOCK_ICON, action: 'session.snooze-clear', trailing: KBD_SNOOZE, run: () => wakeSession(card) }
       : { label: 'Snooze…', icon: CLOCK_ICON, action: 'session.snooze-set', trailing: KBD_SNOOZE, run: () => openSnoozeMenu(sessionId, x, y) },
@@ -7103,6 +7109,9 @@ function submitDispatch(over) {
   // Both a workflow run and a manual worktree create the worktree server-side, so
   // keep the dialog open (pending) until the 'dispatched' ack lands.
   if (wfOn || wtOn) { wtPending = true; setDispatchPending(true); toast(wfOn ? 'Starting workflow…' : 'Creating worktree…', false, { snooze: false }); return true; }
+  // The prompt leaves the dialog now, so hold it until the server answers: a
+  // refusal offers it back from the error toast.
+  launchDraft.hold(document.getElementById('m-intent').value);
   modal.classList.add('hidden');
   document.getElementById('m-intent').value = '';
   toast('Launching session…', false, { snooze: false });
@@ -8073,6 +8082,7 @@ document.getElementById('m-sch-target').addEventListener('change', syncScheduleG
 document.getElementById('m-sch-message').addEventListener('input', syncScheduleGo);
 document.getElementById('m-cwd').addEventListener('input', () => { syncWorktreeFields(); requestFolderBrowse(); });
 document.getElementById('m-intent').addEventListener('input', () => { refreshWorktreeDefaults(); validateWorktree(); });
+document.getElementById('m-intent-copy').addEventListener('click', () => copyPrompt(document.getElementById('m-intent').value));
 // Strip disallowed chars as you type, preserving the cursor (1:1 → '-').
 function wtSanitize(el, re) {
   const pos = el.selectionStart, cleaned = el.value.replace(re, '-');
@@ -8790,6 +8800,7 @@ function onDeckMessage(msg) {
       modal.classList.add('hidden');
       document.getElementById('m-intent').value = '';
     }
+    launchDraft.ack();
     dispatchWaiter.ack(msg);
   }
   else if (msg.type === 'ext-setting-result') settleExtSetting(msg);
@@ -8814,7 +8825,8 @@ function onDeckMessage(msg) {
         el.textContent = msg.message; el.classList.remove('hidden', 'hint'); el.classList.add('error');
       }
     } else {
-      toast(msg.message, true);
+      const draft = launchDraft.refused();
+      toast(msg.message, true, draft ? { actions: [{ label: 'Copy prompt', primary: true, onClick: () => copyPrompt(draft) }] } : undefined);
       // A refused resume comes back as a bare error with no session id, so
       // every in-flight resume gives up its placeholder. A resume that's still
       // on its way just shows the dormant panel until its tmux appears.
