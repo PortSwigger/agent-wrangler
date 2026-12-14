@@ -44,7 +44,7 @@ jobs:
       # gen-catalog keeps the existing Codex snapshot when `codex` is absent, so a
       # failed install degrades to a price-only refresh rather than failing the job.
       - name: Install Codex CLI
-        run: npm install -g @openai/codex@0.160.1
+        run: npm install -g @openai/codex@0.177.4
         continue-on-error: true
 
       - run: npm run gen:catalog
