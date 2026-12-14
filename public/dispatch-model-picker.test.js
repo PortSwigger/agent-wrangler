@@ -231,11 +231,13 @@ test('zero cost and time remain measured values and non-finite values are unavai
 test('selecting a scored model clears the no-benchmark overlay and restores all metrics', () => {
   const h = pickerHarness({ agent: 'claude', model: 'unmeasured', effort: 'high' });
   assert.match(h.nodes.get('.model-front-readout').innerHTML, /No benchmark data available/);
-  h.set({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' });
+  const scored = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' };
+  h.set(scored);
   const html = h.nodes.get('.model-front-readout').innerHTML;
-  assert.match(html, /53 \/ 100/);
-  assert.match(html, /\$0\.63 \/ task/);
-  assert.match(html, /14\.1 min/);
+  const score = MODEL_FRONT.scoreOf(scored);
+  assert.ok(html.includes(`${score.quality.toFixed(0)} / 100`));
+  assert.ok(html.includes(`$${score.usd.toFixed(2)} / task`));
+  assert.ok(html.includes(`${score.minutes.toFixed(1)} min`));
   assert.doesNotMatch(html, /model-front-benchmark-overlay|Unavailable/);
 });
 

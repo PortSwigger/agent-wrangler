@@ -8,6 +8,11 @@ const prices = JSON.parse(readFileSync(new URL('../server/price-catalog.snapshot
 const chart = (series, version = '4.0') => ({ _type: 'chart', title: `Terminal-Bench ${version}`, data: 'series,x,y,label,labelPlacement\n' + series.flatMap((s) => ['Low', 'Med', 'High', 'Xhigh', 'Max'].map((e, i) => `${s},${i + 1},${20 + i},${e},hidden`)).join('\n') });
 const page = (...charts) => `<script>self.__next_f.push(${JSON.stringify([1, '1:' + JSON.stringify({ body: charts }) + '\n'])})</script>`;
 const hubPage = (rows = [], title = 'Terminal-Bench 4.1') => `<script>self.__next_f.push(${JSON.stringify([1, '1d:' + JSON.stringify({ state: { queries: [{ queryKey: ['leaderboard', 'terminal-bench/terminal-bench', '4-1-0'], state: { data: { leaderboard: { name: '4-1-0', title }, rows } } }] } }) + '\n'])})</script>`;
+// tbench.ai as it now serves the board: the query is still pending and a later flight record resolves its promise.
+const streamedHubPage = (rows = [], record = '28') => [
+  [1, '1d:' + JSON.stringify({ state: { queries: [{ queryKey: ['leaderboard', 'terminal-bench/terminal-bench', '4-1-0'], state: { data: '$undefined', status: 'pending' }, promise: '$@28' }] } }) + '\n'],
+  [1, `${record}:` + JSON.stringify({ leaderboard: { name: '4-1-0', title: 'Terminal-Bench 4.1' }, rows }) + '\n'],
+].map((push) => `<script>self.__next_f.push(${JSON.stringify(push)})</script>`).join('');
 const arenaRow = (model_name, score, row = {}) => ({ row: { model_name, organization: 'x', license: 'Proprietary', score, category: 'overall', leaderboard_publish_date: '2026-10-28', ...row } });
 const arenaJson = (rows, total = rows.length) => JSON.stringify({ num_rows_total: total, rows });
 const arenaRows = [arenaRow('Claude Opus 5.5 (Max)', 0.19), arenaRow('Claude Opus 5.5 (High)', 0.14), arenaRow('Claude Opus 5 (Max)', 0.06), arenaRow('Claude Sonnet 5.5 (Max)', 0.15),
@@ -133,6 +138,8 @@ test('tbench.ai leaderboard data is read from the page or fails loudly, and labe
   assert.equal(hubLeaderboard(hubPage([{ id: 'x' }])).version, '4.1');
   assert.throws(() => hubLeaderboard(page(chart(['opus55']))), /tbench\.ai/);
   assert.throws(() => hubLeaderboard(hubPage([], 'Something else')), /tbench\.ai/);
+  assert.deepEqual(hubLeaderboard(streamedHubPage([{ id: 'x' }])), { name: '4-1-0', version: '4.1', rows: [{ id: 'x' }] });
+  assert.throws(() => hubLeaderboard(streamedHubPage([{ id: 'x' }], '29')), /tbench\.ai/, 'a promise no record resolves is unreadable');
   await assert.rejects(readSources({ ...options(), fetchText: async (url) => (url === 'https://www.tbench.ai/' ? '<html></html>' : options().fetchText(url)) }), /tbench\.ai/);
   assert.deepEqual(['claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6.1-terra', 'o3'].map(hubLabel), ['Opus 5.5', 'Fable 5.2', 'GPT-6.2 Sol', 'GPT-6 Luna', 'GPT-6.1 Terra', null]);
 });

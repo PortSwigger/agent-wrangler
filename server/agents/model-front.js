@@ -9,7 +9,7 @@ const units = {
 };
 export const point = ({ agent, model, effort, quality, usd, minutes }) => ({ agent, model, effort, quality, usd, minutes });
 
-export function modelFront(agents, { agent, maxUsd, minQuality } = {}, { agents: selectedAgents, excludeModels } = {}) {
+export function modelFront(agents, { agent, maxUsd, minQuality } = {}, { agents: selectedAgents, excludeModels } = {}, frontData = data) {
   for (const [name, values] of Object.entries({ agents: selectedAgents, excludeModels })) {
     if (values !== undefined && (!Array.isArray(values) || values.some((v) => typeof v !== 'string' || !v.trim()))) {
       throw new Error(`${name} must be an array of non-empty strings`);
@@ -31,11 +31,11 @@ export function modelFront(agents, { agent, maxUsd, minQuality } = {}, { agents:
   }
   const candidates = agents.filter((a) => selectedAgents === undefined || selectedAgents.includes(a.id))
     .map((a) => ({ ...a, models: (a.models || []).filter((m) => !excludeModels?.includes(m.value)) }));
-  const front = frontOf(candidates, data);
+  const front = frontOf(candidates, frontData);
   const curve = curveOf(front);
   return {
-    read: data.read,
-    credit: data.credit,
+    read: frontData.read,
+    credit: frontData.credit,
     units: { ...units },
     front: front.filter((p) => (agent === undefined || p.agent === agent)
       && (maxUsd === undefined || p.usd <= maxUsd)

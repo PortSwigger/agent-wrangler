@@ -1,5 +1,6 @@
 import { createAdditionalFolders } from './additional-folders.js';
 import { runtimeHasLocation } from './dispatch-repos.js';
+import { createLaunchDraft } from './copy-prompt.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -1109,6 +1110,7 @@ function extSubmitHarness({ mode = 'launch', hidden = false, images = [], images
   const state = { cwdBlocked: false, effortsAfterModel: null };
   const els = { 'm-model': model, 'm-effort': effort, 'm-intent': { value: 'x' }, 'm-runtime': runtime };
   const document = { getElementById: (id) => els[id] || { classList: { remove() {}, add() {} } } };
+  const launchDraft = createLaunchDraft();
   const app = loadApp(
     ['function scheduleMode() {', 'function readDispatchFields() {', 'function dispatchFieldCtx(core = readCoreDispatchFields()) {', 'function submitDispatch(over) {', 'function submitDispatchFromExt({ model, effort, runtime } = {}) {', 'function runtimeOwnsModel(extId, runtimeId) {'],
     ['submitDispatch', 'submitDispatchFromExt', 'flags', 'pickDeck'],
@@ -1128,13 +1130,21 @@ function extSubmitHarness({ mode = 'launch', hidden = false, images = [], images
       slots: slotRegistry || { dispatchFields: () => (state.extSlices ? { extra: 1, ext: state.extSlices } : { extra: 1 }), validateDispatch: () => null },
       selectedRuntimeHasLocation: () => false, cwdBlocked: () => state.cwdBlocked, renderCwdState() {},
       additionalFolders: { invalid: () => false },
-      send: (m) => !state.refuseSend && sent.push(m), dispatchWaiter: { submit() {} }, toast: (message) => notices.push(message),
+      send: (m) => !state.refuseSend && sent.push(m), dispatchWaiter: { submit() {} }, toast: (message) => notices.push(message), launchDraft,
       submitSchedule: () => calls.push('submitSchedule'), worktreeStatusMsg: () => null, setDispatchPending() {},
       intentImages: { busy: () => imagesBusy, names: () => images.slice(), reset: () => { state.imageResets = (state.imageResets || 0) + 1; } },
     },
   );
-  return { app, sent, calls, state, modalClasses, notices };
+  return { app, sent, calls, state, modalClasses, notices, launchDraft, els };
 }
+
+test('a plain launch holds its prompt until the server answers, so a refusal can offer it back', () => {
+  const { app, launchDraft, els } = extSubmitHarness();
+  els['m-intent'].value = 'A long first prompt\nwith two lines';
+  assert.equal(app.submitDispatch(), true);
+  assert.equal(els['m-intent'].value, '', 'the dialog still clears its prompt on send');
+  assert.equal(launchDraft.refused(), 'A long first prompt\nwith two lines');
+});
 
 test('dispatch.submit rejects unless the modal is open in launch mode', () => {
   for (const opts of [{ hidden: true }, { mode: 'schedule-create' }, { mode: 'schedule-edit' }, { mode: 'subagent' }]) {

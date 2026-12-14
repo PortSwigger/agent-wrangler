@@ -27,7 +27,7 @@ existing sessions, or from **Settings → Sessions → Default folder for new se
 has none.
 
 The dialog places task controls on the left and the model picker on the right, stacking them on
-narrow screens. **Intent / first prompt** starts at twelve rows and can be resized vertically.
+narrow screens. **Intent / first prompt** starts at twelve rows and can be resized vertically. **Copy prompt** beside it copies what you have typed. If the server refuses a launch after the dialog has closed, the error toast offers **Copy prompt** so the prompt is never lost.
 **Schedule a session** uses the same layout, with timing and action controls on the task side.
 Choose **Existing session** to show the target session and optional message instead of launch controls.
 To copy something off the board mid-draft, click **Minimise** (the − at the dialog's top right). The
@@ -312,7 +312,8 @@ Right-click a card or open **Actions** to find:
 - **Fork** into a separate card, optionally with a divergent first prompt.
 - **Peer review session…**, using an available different provider, preferring Claude before Codex.
 - **View diff** for uncommitted, branch, and PR review.
-- **Copy reference** (right-click only) to paste a session into another agent's chat; the agent reads it with `read_session_transcript`.
+- **Copy reference** to paste a session into another agent's chat; the agent reads it with `read_session_transcript`.
+- **Copy prompt** to copy the first prompt the session was launched with, for when the agent lost it (a CLI update menu swallowed it, say). Hidden when the session has none, such as a fork or resume launched without one.
 - **Open terminal** for a separate shell in the session directory.
 - **Snooze** until a preset or custom time, optionally with a wake-up note.
 - **Mark read / unread** to manage attention.
