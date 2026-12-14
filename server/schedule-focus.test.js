@@ -76,9 +76,9 @@ test('schedule firing forwards only store-owned creator provenance to the runner
   const begin = source.indexOf('function performScheduleAction(');
   const finish = source.indexOf('\n}\n', begin) + 2;
   let received;
-  const perform = new Function('runDispatch', 'sessionManager', 'taskStore',
+  const perform = new Function('runDispatch', 'sessionManager', 'taskStore', 'launchWithRetry', 'relaunchScheduled',
     `${source.slice(begin, finish)}; return performScheduleAction;`)(
-    async (_opts, deps) => { received = deps; return { sessionId: 'NEW' }; }, {}, {},
+    async (_opts, deps) => { received = deps; return { sessionId: 'NEW' }; }, {}, {}, (launch) => launch(), null,
   );
   const fire = new Function('scheduleStore', 'performScheduleAction', 'broadcast', 'sessionManager', 'sessionLabel',
     `${declaration}; return fireSchedule;`)(scheduleStore, perform, () => {}, { entryFor: () => null }, sessionLabel);

@@ -1444,7 +1444,7 @@ export class SessionManager {
 
   // Resume an existing session's conversation in a fresh, attachable tmux
   // session (used for sessions not already running in tmux).
-  async _doResume(sessionId, cwd, { intent = '', reason = 'unspecified', automatic = false, caller = null } = {}) {
+  async _doResume(sessionId, cwd, { intent = '', reason = 'unspecified', automatic = false, caller = null, fresh = false } = {}) {
     // A prompt riding the relaunch, for telemetry's source: a caller that knows
     // better (deliverMessage) noted it already, and this only fills the gap.
     if (intent) notePrompt(intent, promptSourceForReason(reason), { fallback: true });
@@ -1482,7 +1482,14 @@ export class SessionManager {
     const tmux = this._tmuxName(agent, short);
     let dir = remote ? opened.cwd || prev?.cwd || '' : cwd && fs.existsSync(cwd) ? cwd : os.homedir();
     let freshAfterUpdate = false;
-    if (adapterFor(agent).launch.recoverMissingConversation && !prev?.liveSessionId && !prev?.forkedFrom && this.dead.has(prev?.tmux)) {
+    if (fresh) {
+      if (!this.dead.has(prev?.tmux)) throw new Error('Only a launch that has exited can be relaunched fresh.');
+      const started = adapter.presetsSessionId
+        ? !remote && Boolean(await adapter.history.findFile(prev?.liveSessionId || sessionId))
+        : Boolean(prev?.liveSessionId) || Boolean(await this._lateLiveId(adapter, runtime, prev, sessionId, remote));
+      if (started) throw new Error('This session already started a conversation, so it is not relaunched fresh.');
+      freshAfterUpdate = true;
+    } else if (adapterFor(agent).launch.recoverMissingConversation && !prev?.liveSessionId && !prev?.forkedFrom && this.dead.has(prev?.tmux)) {
       const exitedTmux = prev.tmux;
       const capture = await this._tmux(this.socketOf(exitedTmux), ['capture-pane', '-t', exitedTmux, '-p', '-S', '-60'], {
         maxBuffer: 4 * 1024 * 1024,
@@ -1524,7 +1531,7 @@ export class SessionManager {
     // rather than resume a missing conversation. (Codex discovers its id, so this
     // only applies to preset-id agents.)
     let plan = { mode: 'resume', resumeId };
-    if (adapter.history.requiresResumeFile && !runtime.skipsHostResumeGuard && !remote && prev?.forkedFrom) {
+    if (!freshAfterUpdate && adapter.history.requiresResumeFile && !runtime.skipsHostResumeGuard && !remote && prev?.forkedFrom) {
       plan = resumePlan({ entry: prev, resumeId, forkLiveExists: Boolean(await adapter.history.launchCwd(resumeId)) });
     }
     if (plan.mode === 'refuse') throw new Error(plan.message);
@@ -1533,7 +1540,7 @@ export class SessionManager {
     // dir, so a missing transcript or a drifted/blank cwd can't make `claude
     // --resume` fail open into a fresh, empty session (see resumeLaunchPlan). Codex
     // discovers its own rollout and isn't cwd-bucketed the same way, so skip it.
-    if (adapter.history.requiresResumeFile && !runtime.skipsHostResumeGuard && !remote) {
+    if (!freshAfterUpdate && adapter.history.requiresResumeFile && !runtime.skipsHostResumeGuard && !remote) {
       const transcript = await adapter.history.findFile(plan.resumeId);
       const launchDir = transcript ? await adapter.history.launchCwd(plan.resumeId) : null;
       const lp = resumeLaunchPlan({
@@ -1571,7 +1578,7 @@ export class SessionManager {
       && prev.launchedToolFingerprint !== toolFingerprint ? TOOL_REFRESH_NOTE : '';
     const inner = adapter[freshAfterUpdate ? 'buildLaunch' : 'buildResume']({
       toolRefreshNote,
-      sessionId, resumeId: plan.resumeId, cwd: dir, model: prev?.model || undefined, effort: prev?.effort || undefined, permissionMode: prev?.permissionMode, autoCompactTokens: prev?.autoCompactTokens,
+      sessionId, liveSessionId: freshAfterUpdate ? prev?.liveSessionId : undefined, resumeId: plan.resumeId, cwd: dir, model: prev?.model || undefined, effort: prev?.effort || undefined, permissionMode: prev?.permissionMode, autoCompactTokens: prev?.autoCompactTokens,
       worktree: prev?.worktree || null,
       addDirs,
       launchContext,
@@ -1595,7 +1602,7 @@ export class SessionManager {
     const launchedAt = Date.now();
     const paneId = await this._newSession(tmux, remote ? os.homedir() : dir, launchCmd, this.socket, this._paneSizeFor(runtime));
     if (!remote) this._prepareFirstTurn({ agent, tmux, socket: this.socket, text: freshAfterUpdate && adapter.launchCarriesIntent === false ? prev?.intent || '' : '' });
-    if (freshAfterUpdate) resumeId = await this._resolveLiveId(adapter, { sessionId, cwd: dir, launchedAt, at: remote ? { rt: runtime, entry: { ...prev, cwd: dir } } : null }) || undefined;
+    if (freshAfterUpdate) resumeId = adapter.presetsSessionId ? prev?.liveSessionId || sessionId : await this._resolveLiveId(adapter, { sessionId, cwd: dir, launchedAt, at: remote ? { rt: runtime, entry: { ...prev, cwd: dir } } : null }) || undefined;
     // An automatic caller (mail wake) must not resurrect a card archived or snoozed while the
     // launch was in flight. Nothing awaits between this check and the map.set below.
     if (automatic && (this.map.get(sessionId)?.archivedAt || this.map.get(sessionId)?.snooze)) {
@@ -1991,6 +1998,15 @@ export class SessionManager {
     return null;
   }
 
+  // A conversation the launch minted after _resolveLiveId gave up looking.
+  _lateLiveId(adapter, runtime, prev, sessionId, remote) {
+    const mintedAfter = Math.max(0, discoveryFloor(prev) - 2000);
+    const excludeIds = this._ownedLiveIds();
+    return remote
+      ? locationCodexId(runtime, prev, { since: mintedAfter, excludeIds })
+      : adapter.discoverLiveId({ sessionId, cwd: prev?.cwd, launchedAt: 0, mintedAfter, excludeIds });
+  }
+
   _ownedLiveIds() {
     return new Set([...this.map.values()].map((e) => e.liveSessionId).filter(Boolean));
   }
@@ -2145,8 +2161,26 @@ export class SessionManager {
       logWarn(`[session] pane died ${owner || '<unmapped>'} (tmux ${name}) — exit ${status ?? 'unknown'}`);
       return;
     }
+    logWarn(`[session] launch failed ${owner} (tmux ${name}) — exit ${status}: ${await this._deadPaneTail(name) || '(no output)'}`);
+  }
+
+  async _deadPaneTail(name) {
     const capture = await this._tmux(this.socketOf(name), ['capture-pane', '-t', name, '-p', '-J', '-S', '-40']).catch(() => null);
-    logWarn(`[session] launch failed ${owner} (tmux ${name}) — exit ${status}: ${paneTail(String(capture?.stdout ?? '').replace(/^Pane is dead \(.*$/m, '')) || '(no output)'}`);
+    return paneTail(String(capture?.stdout ?? '').replace(/^Pane is dead \(.*$/m, ''));
+  }
+
+  // How a just-launched session is doing: 'running', 'failed' (it exited
+  // non-zero inside LAUNCH_FAILURE_MS, see failedLaunch), 'exited' (any other
+  // exit) or 'gone' (no card, an archived one, or no tmux at all).
+  async launchOutcome(sessionId) {
+    await this.refreshAlive();
+    const entry = this.map.get(sessionId);
+    if (!entry || entry.archivedAt) return { state: 'gone' };
+    if (this.alive.has(entry.tmux)) return { state: 'running' };
+    if (!this.dead.has(entry.tmux)) return { state: 'gone' };
+    const status = this.deadStatus.has(entry.tmux) ? this.deadStatus.get(entry.tmux) : null;
+    if (!failedLaunch({ status, launchedAt: entry.relaunchedAt ?? entry.createdAt, diedAt: this.deadTime.get(entry.tmux) })) return { state: 'exited' };
+    return { state: 'failed', status, output: await this._deadPaneTail(entry.tmux) };
   }
 
   // The socket a tmux name lives on: the last socket discovery saw it on, else the

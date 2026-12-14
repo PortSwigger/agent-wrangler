@@ -4381,3 +4381,94 @@ test('fork: a refused tool policy creates nothing and is asked with the parent',
   assert.equal(calls[0].parentId, 'p1');
   assert.deepEqual([...sm.map.keys()], ['p1']);
 });
+
+test('launchOutcome tells a failed startup from a running, exited or archived session', async () => {
+  const sm = smForDispatch();
+  const launchedAt = 1_797_000_000_000;
+  sm.map.set('failed', { agent: 'codex', tmux: 'cx_f', createdAt: launchedAt });
+  sm.map.set('quit', { agent: 'codex', tmux: 'cx_q', createdAt: launchedAt });
+  sm.map.set('late', { agent: 'codex', tmux: 'cx_l', createdAt: launchedAt });
+  sm.map.set('live', { agent: 'codex', tmux: 'cx_r', createdAt: launchedAt });
+  sm.map.set('archived', { agent: 'codex', tmux: 'cx_a', createdAt: launchedAt, archivedAt: launchedAt });
+  sm.alive = new Set(['cx_r']);
+  sm.dead = new Set(['cx_f', 'cx_q', 'cx_l', 'cx_a']);
+  sm.deadStatus = new Map([['cx_f', 1], ['cx_q', 0], ['cx_l', 1], ['cx_a', 1]]);
+  sm.deadTime = new Map([['cx_f', launchedAt + 1000], ['cx_q', launchedAt + 1000], ['cx_l', launchedAt + 60_000], ['cx_a', launchedAt + 1000]]);
+  sm._tmux = async () => ({ stdout: 'Error loading configuration: Failed to load cloud config bundle\n\nPane is dead (status 1)\n' });
+  assert.deepEqual(await sm.launchOutcome('failed'), { state: 'failed', status: 1, output: 'Error loading configuration: Failed to load cloud config bundle' });
+  assert.deepEqual(await sm.launchOutcome('quit'), { state: 'exited' });
+  assert.deepEqual(await sm.launchOutcome('late'), { state: 'exited' });
+  assert.deepEqual(await sm.launchOutcome('live'), { state: 'running' });
+  assert.deepEqual(await sm.launchOutcome('archived'), { state: 'gone' });
+  assert.deepEqual(await sm.launchOutcome('missing'), { state: 'gone' });
+});
+
+test('a fresh relaunch of a Codex card that died at startup relaunches its first prompt in place', async () => {
+  const sm = smForDispatch();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-fresh-codex-'));
+  sm.map.set('cx', { agent: 'codex', tmux: 'cx_old', cwd: dir, intent: 'tidy the worktrees', createdAt: 1 });
+  sm.dead = new Set(['cx_old']);
+  sm.killForSession = async () => [];
+  sm._resolveLiveId = async () => 'rollout-id';
+  let inner;
+  sm._newSession = async (_tmux, _dir, cmd) => { inner = cmd; };
+  await sm._doResume('cx', dir, { fresh: true });
+  assert.match(inner, /tidy the worktrees/);
+  assert.doesNotMatch(inner, /\bresume\b/);
+  assert.equal(sm.map.get('cx').liveSessionId, 'rollout-id');
+  assert.equal(sm.map.get('cx').intent, 'tidy the worktrees');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a fresh relaunch of a Claude card with no transcript keeps its live id', async () => {
+  const sm = smForDispatch();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-fresh-claude-'));
+  const live = '00000000-0000-4000-8000-00000000f00d';
+  sm.map.set('cc', { agent: 'claude', tmux: 'cc_old', cwd: dir, intent: 'sync config', liveSessionId: live, createdAt: 1 });
+  sm.dead = new Set(['cc_old']);
+  sm.killForSession = async () => [];
+  let inner;
+  sm._newSession = async (_tmux, _dir, cmd) => { inner = cmd; };
+  await sm._doResume('cc', dir, { fresh: true });
+  assert.match(inner, new RegExp(`--session-id\\W+${live}`));
+  assert.doesNotMatch(inner, /--resume/);
+  assert.equal(sm.map.get('cc').liveSessionId, live);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a fresh relaunch refuses a live pane or a card that already has a conversation', async () => {
+  const sm = smForDispatch();
+  const effects = [];
+  sm.killForSession = async () => { effects.push('kill'); return []; };
+  sm._newSession = async () => { effects.push('launch'); };
+  sm.map.set('alive', { agent: 'codex', tmux: 'cx_alive', cwd: os.tmpdir() });
+  sm.map.set('started', { agent: 'codex', tmux: 'cx_started', cwd: os.tmpdir(), liveSessionId: 'rollout' });
+  sm.alive = new Set(['cx_alive']);
+  sm.dead = new Set(['cx_started']);
+  await assert.rejects(() => sm._doResume('alive', os.tmpdir(), { fresh: true }), /Only a launch that has exited/);
+  await assert.rejects(() => sm._doResume('started', os.tmpdir(), { fresh: true }), /already started a conversation/);
+  assert.deepEqual(effects, []);
+});
+
+test('a fresh relaunch refuses a Codex card whose rollout appeared after discovery gave up', async () => {
+  const sm = smForDispatch();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-fresh-late-'));
+  const createdAt = Date.now() - 30_000;
+  const minted = new Date(createdAt + 5000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${minted.getFullYear()}-${pad(minted.getMonth() + 1)}-${pad(minted.getDate())}T${pad(minted.getHours())}-${pad(minted.getMinutes())}-${pad(minted.getSeconds())}`;
+  const uuid = '11111111-2222-4333-8444-555555555555';
+  const day = path.join(os.homedir(), '.codex', 'sessions', 'late');
+  fs.mkdirSync(day, { recursive: true });
+  const rollout = path.join(day, `rollout-${stamp}-${uuid}.jsonl`);
+  fs.writeFileSync(rollout, `${JSON.stringify({ type: 'session_meta', payload: { cwd: dir } })}\n`);
+  sm.map.set('cx', { agent: 'codex', tmux: 'cx_old', cwd: dir, intent: 'tidy', createdAt });
+  sm.dead = new Set(['cx_old']);
+  const effects = [];
+  sm.killForSession = async () => { effects.push('kill'); return []; };
+  sm._newSession = async () => { effects.push('launch'); };
+  await assert.rejects(() => sm._doResume('cx', dir, { fresh: true }), /already started a conversation/);
+  assert.deepEqual(effects, []);
+  fs.rmSync(rollout, { force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
