@@ -22,13 +22,14 @@ function harness(t, action, rebuild = async () => {}) {
   let calls = 0;
   let rebuilds = 0;
   const guard = source.match(/let schedulesTickInFlight = false;/)?.[0] || '';
-  const runner = new Function('scheduleStore', 'performScheduleAction', 'broadcast', 'sessionManager', 'sessionLabel', 'rebuild', 'STALE_MS', 'Date',
+  const hold = { on: false };
+  const runner = new Function('scheduleStore', 'performScheduleAction', 'broadcast', 'sessionManager', 'sessionLabel', 'rebuild', 'STALE_MS', 'Date', 'scheduleWakeHold',
     `${guard}\n${declaration('fireSchedule')}\n${declaration('fireDueSchedules')}\nreturn { fireSchedule, fireDueSchedules };`)(
     store, (...args) => { calls++; return action(...args); }, (msg) => messages.push(msg),
     { entryFor: () => null }, ({ fallback }) => fallback, async () => { rebuilds++; await rebuild(); }, 3600000,
-    class extends Date { static now() { return now; } },
+    class extends Date { static now() { return now; } }, () => hold.on,
   );
-  return { ...runner, store, create, messages, get calls() { return calls; }, get rebuilds() { return rebuilds; },
+  return { ...runner, hold, store, create, messages, get calls() { return calls; }, get rebuilds() { return rebuilds; },
     reload: () => new ScheduleStore(file), advance: (ms) => { now += ms; } };
 }
 
@@ -174,4 +175,18 @@ test('a four-minute launch still records success before the deadline', async (t)
   await sweep;
   assert.equal(h.messages[0].type, 'schedule-fired');
   assert.equal(h.store.snapshot().schedules.find((x) => x.id === s.id).lastSessionId, 'SLOW');
+});
+
+test('a tick held after a wake leaves the slot due and fires once the hold lifts', async (t) => {
+  const h = harness(t, async () => ({ sessionId: 'SESSION' }));
+  const s = h.create();
+  h.hold.on = true;
+  await h.fireDueSchedules();
+  assert.equal(h.calls, 0);
+  assert.equal(h.messages.length, 0);
+  assert.equal(h.reload().due(Date.parse('2026-11-16T09:00:00Z')).some((x) => x.id === s.id), true);
+  h.hold.on = false;
+  await h.fireDueSchedules();
+  assert.equal(h.calls, 1);
+  assert.equal(h.messages[0].type, 'schedule-fired');
 });

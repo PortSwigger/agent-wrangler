@@ -37,6 +37,10 @@ or no task, to reopen the draft exactly as you left it; the card's × discards i
 for a different task, or from a review or extension, starts a fresh draft instead.
 When a schedule starts, its notification shows the schedule name. For an unnamed schedule, it shows
 the target session's title, falling back to its short session id if no title is available.
+Schedules wait a minute after the computer wakes or the server starts, so a launch doesn't race the
+network coming back. If a scheduled new session still exits during startup, the same card is
+relaunched up to twice, 15 and then 45 seconds later. If every attempt fails, the schedule reports an
+error with the agent's last output. **Run now** never waits, but its launch is retried the same way.
 
 The selected model, effort and Quality, Cost and Time bars stay above three collapsible sections.
 **Recommended models** opens by default on first use: drag its slider or use the arrow keys to
