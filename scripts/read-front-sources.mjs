@@ -48,17 +48,23 @@ export function boardFile(name, agent, priceId) {
 
 // The leaderboard tbench.ai renders, as the Harbor Hub query its page embeds: Terminal-Bench's
 // newest version, including re-scores of runs the GitHub board has only at an older version.
+// The query carries its data inline, or streams it as a promise ("$@28") that a later record resolves.
 export function hubLeaderboard(html) {
+  const records = flightRecords(html);
   let found = null;
   const walk = (v) => {
     if (!v || typeof v !== 'object' || found) return;
     if (Array.isArray(v.queries)) {
-      for (const q of v.queries) if (Array.isArray(q?.queryKey) && q.queryKey[0] === 'leaderboard' && q.queryKey[1] === 'terminal-bench/terminal-bench') found = q.state?.data;
+      for (const q of v.queries) {
+        if (!Array.isArray(q?.queryKey) || q.queryKey[0] !== 'leaderboard' || q.queryKey[1] !== 'terminal-bench/terminal-bench') continue;
+        const streamed = typeof q.promise === 'string' && /^\$@([0-9a-f]+)$/.exec(q.promise)?.[1];
+        found = q.state?.data && typeof q.state.data === 'object' ? q.state.data : streamed && records.get(streamed);
+      }
       return;
     }
     for (const x of Object.values(v)) walk(x);
   };
-  for (const record of flightRecords(html)) walk(record);
+  for (const record of records.values()) walk(record);
   const version = /^Terminal-Bench (\d+\.\d+)$/.exec(found?.leaderboard?.title ?? '')?.[1];
   if (!version || !found.leaderboard.name || !Array.isArray(found.rows)) throw new Error('tbench.ai: no Terminal-Bench leaderboard data on the page');
   return { name: found.leaderboard.name, version, rows: found.rows };
@@ -73,15 +79,15 @@ export function hubLabel(priceId) {
   return claude ? `${cap(claude[1])} ${claude[2].replaceAll('-', '.')}` : gpt ? `GPT-${gpt[1]} ${cap(gpt[2])}` : gemini ? `Gemini ${gemini[1]} ${cap(gemini[2])}` : null;
 }
 
-// Next's flight records contain JSON, not executable page code.
+// Next's flight records contain JSON, not executable page code. Each is keyed by its record id.
 function flightRecords(html) {
   const flight = [...html.matchAll(/self\.__next_f\.push\((.*?)\)<\/script>/gs)]
     .map((m) => JSON.parse(m[1])?.[1]).filter((s) => typeof s === 'string').join('');
-  const records = [];
+  const records = new Map();
   for (const line of flight.split('\n')) {
-    const value = line.slice(line.indexOf(':') + 1);
+    const colon = line.indexOf(':'), value = line.slice(colon + 1);
     if (!/^[\[{]/.test(value)) continue;
-    try { records.push(JSON.parse(value)); } catch { /* Non-JSON flight records are not data. */ }
+    try { records.set(line.slice(0, colon), JSON.parse(value)); } catch { /* Non-JSON flight records are not data. */ }
   }
   return records;
 }
@@ -131,7 +137,7 @@ export function anthropicSweeps(html, version, series) {
     if (v._type === 'chart' && v.title === `Terminal-Bench ${version}`) charts.push(v);
     for (const x of Object.values(v)) walk(x);
   };
-  for (const record of flightRecords(html)) walk(record);
+  for (const record of flightRecords(html).values()) walk(record);
   if (!charts.length) throw new Error(`Anthropic: no Terminal-Bench ${version} chart`);
   const result = {};
   for (const chart of charts) {

@@ -37,7 +37,7 @@ jobs:
           echo "DIFF_REPORT=$RUNNER_TEMP/front-diff.txt" >> "$GITHUB_ENV"
       - run: npm ci
       - name: Install Codex CLI
-        run: npm install -g @openai/codex@0.160.1
+        run: npm install -g @openai/codex@0.177.4
         continue-on-error: true
       - name: Refresh catalog before reading benchmark sources
         run: npm run gen:catalog

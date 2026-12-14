@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codex } from './codex.js';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { adapterForContainerProcess } from './index.js';
 import { shellQuote } from './claude.js';
 import { postToolHookOverrides } from '../codex-hook-config.js';
@@ -143,9 +144,12 @@ test('matchContainerized: a devcontainer/docker exec wrapping codex matches; a p
   assert.equal(adapterForContainerProcess('docker exec CID /bin/sh'), null); // wrapper but no agent
 });
 
-test('codex exposes an efforts list with expected levels and no default', () => {
+test('codex exposes every listed catalog model\'s efforts once, in rising order, and no default', () => {
   const values = codex.efforts.map((e) => e.value);
-  assert.deepEqual(values, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  const { models } = JSON.parse(readFileSync(new URL('./codex-models.snapshot.json', import.meta.url), 'utf8'));
+  assert.deepEqual(new Set(values), new Set(models.filter((m) => m.visibility === 'list').flatMap((m) => m.efforts)));
+  assert.equal(new Set(values).size, values.length);
+  assert.deepEqual(values.filter((v) => ['low', 'medium', 'high', 'xhigh', 'max'].includes(v)), ['low', 'medium', 'high', 'xhigh', 'max']);
   assert.ok(!codex.efforts.some((e) => e.default));
 });
 

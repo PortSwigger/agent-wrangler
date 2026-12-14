@@ -27,6 +27,7 @@ export const getModelFrontTool = {
   },
   async handler({ deps, caller }, args = {}) {
     const agents = await deps.agents();
+    const frontData = deps.frontData ?? data;
     const sourceAgent = args.reviewFor ?? deps.sessionManager?.entryFor?.(caller)?.agent;
     if (!agents.some((a) => a.id === sourceAgent) && agentError(sourceAgent)) return errorResult(agentError(sourceAgent));
     for (const id of [args.agent, args.pick?.agent]) {
@@ -44,16 +45,16 @@ export const getModelFrontTool = {
     const structuredContent = {
       reviewAgent: preferredReviewAgent(sourceAgent, agents)?.id ?? null,
       providers: agents.map((a) => ({ id: a.id, label: a.label || a.id, reviewPriority: a.reviewPriority ?? null })),
-      ...modelFront(agents, args),
+      ...modelFront(agents, args, {}, frontData),
     };
     if (args.pick) {
-      const front = frontOf(agents, data);
+      const front = frontOf(agents, frontData);
       const resolved = resolvedPick(agents, args.pick);
-      const measured = data.models[resolved.agent]?.[resolved.model];
-      const score = Object.hasOwn(measured || {}, resolved.effort || '') ? scoreOf(resolved, data) : null;
+      const measured = frontData.models[resolved.agent]?.[resolved.model];
+      const score = Object.hasOwn(measured || {}, resolved.effort || '') ? scoreOf(resolved, frontData) : null;
       structuredContent.pick = { ...args.pick, resolvedEffort: resolved.effort || '', scored: !!score };
       if (score) {
-        const beaten = beatenBy(front, resolved, data);
+        const beaten = beatenBy(front, resolved, frontData);
         Object.assign(structuredContent.pick, {
           quality: score.quality, usd: score.usd, minutes: score.minutes,
           onFront: onFront(front, resolved), beatenBy: beaten ? point(beaten) : null,
