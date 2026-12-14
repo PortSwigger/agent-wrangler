@@ -5,7 +5,7 @@ import { settledStatus } from './settled-status.js';
 // the session just finished, which raises the done alarm and the finish chime.
 //
 // A turn that ends with background work still running (hasBackgroundShell: a
-// background shell or monitor) is not a finish: the card reads 'job' and
+// background shell, monitor or MCP task) is not a finish: the card reads 'job' and
 // the session is held as `awaiting`. It finishes when that work has gone while
 // the session is still idle; going back to working first drops the hold, and
 // only its real finish fires.
