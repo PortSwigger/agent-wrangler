@@ -1,6 +1,6 @@
 {
-  "read": "2026-11-23",
-  "credit": "Scores: Wrangler-bench, the equal-weight average of Terminal-Bench 4.1, each model on the newest version the board has run it on (tbench.ai, Apache-2.0), with effort results published by Anthropic, OpenAI and Google on Terminal-Bench 4.1 or 4.0, and Arena's agent leaderboard published 2026-11-22 (Arena, lmarena-ai/leaderboard-dataset, CC BY 4.0), which Agent Wrangler rescaled onto Terminal-Bench's scale before averaging; cost and minutes are Terminal-Bench's alone. Prices: Anthropic, OpenAI and Google list prices from the LiteLLM catalog (MIT), read 2026-11-23.",
+  "read": "2026-12-14",
+  "credit": "Scores: Wrangler-bench, the equal-weight average of Terminal-Bench 4.1, each model on the newest version the board has run it on (tbench.ai, Apache-2.0), with effort results published by Anthropic, OpenAI and Google on Terminal-Bench 4.1 or 4.0, and Arena's agent leaderboard published 2026-12-12 (Arena, lmarena-ai/leaderboard-dataset, CC BY 4.0), which Agent Wrangler rescaled onto Terminal-Bench's scale before averaging; cost and minutes are Terminal-Bench's alone. Prices: Anthropic, OpenAI and Google list prices from the LiteLLM catalog (MIT), read 2026-12-14.",
   "benchmarks": {
     "terminal-bench": {
       "name": "Terminal-Bench",
@@ -9,7 +9,7 @@
     },
     "arena": {
       "name": "Arena agent leaderboard",
-      "published": "2026-11-22",
+      "published": "2026-12-12",
       "weight": 1,
       "onto": "terminal-bench"
     }
@@ -18,164 +18,191 @@
     "claude": {
       "opus": {
         "low": [
-          36,
+          37,
           1.58,
           26.8
         ],
         "medium": [
-          54,
+          55,
           3.6,
           35.6
         ],
         "high": [
-          61,
+          62,
           4.76,
           40.6
         ],
         "xhigh": [
-          69,
+          71,
           9.01,
           59.1
         ],
         "max": [
-          67,
+          69,
           13.77,
           79.8
         ]
       },
       "sonnet": {
         "low": [
-          19,
+          20,
           0.96,
           36.5
         ],
         "medium": [
-          27,
+          28,
           1.05,
           37
         ],
         "high": [
-          40,
+          42,
           2.27,
           44
         ],
         "xhigh": [
-          54,
+          53,
           6.72,
           69.5
         ],
         "max": [
-          62,
+          61,
           16.18,
           123.9
         ]
       },
       "fable": {
         "low": [
-          46,
+          45,
           5.75,
           41.1
         ],
         "medium": [
-          69,
+          67,
           13.07,
           54.5
         ],
         "high": [
-          77,
+          75,
           17.29,
           62.2
         ],
         "xhigh": [
-          79,
+          78,
           32.73,
           90.5
         ],
         "max": [
-          78,
+          76,
           50.03,
           122.2
         ]
       },
       "haiku": {
         "low": [
-          12,
+          13,
           0.1,
           25.1
         ],
         "medium": [
-          19,
+          20,
           0.16,
           30
         ],
         "high": [
-          23,
+          24,
           0.25,
           36.8
         ],
         "xhigh": [
-          30,
+          31,
           0.42,
           50.6
         ],
         "max": [
-          37,
+          39,
           0.63,
           67.7
         ]
       }
     },
     "codex": {
+      "gpt-6.3-astra": {
+        "low": [
+          64,
+          2.38,
+          15.4
+        ],
+        "medium": [
+          69,
+          2.96,
+          17.6
+        ],
+        "high": [
+          74,
+          3.47,
+          19.5
+        ],
+        "xhigh": [
+          74,
+          3.6,
+          20
+        ],
+        "max": [
+          73,
+          4.98,
+          25.3
+        ]
+      },
       "gpt-6.2-astra": {
         "low": [
-          52,
+          49,
           2.05,
           13.7
         ],
         "medium": [
-          56,
+          53,
           2.54,
           15.6
         ],
         "high": [
-          61,
+          57,
           2.98,
           17.4
         ],
         "xhigh": [
-          60,
+          56,
           3.09,
           17.8
         ],
         "max": [
-          59,
+          55,
           4.28,
           22.5
         ]
       },
       "gpt-6.2-sol": {
         "low": [
-          48,
+          43,
           0.51,
           12.3
         ],
         "medium": [
-          53,
+          46,
           0.63,
           14.1
         ],
         "high": [
-          54,
+          47,
           0.74,
           15.6
         ],
         "xhigh": [
-          55,
+          48,
           0.77,
           16
         ],
         "max": [
-          56,
+          49,
           1.06,
           20.2
         ]
@@ -197,7 +224,7 @@
           29.5
         ],
         "xhigh": [
-          46,
+          47,
           1.47,
           30.2
         ],
@@ -238,40 +265,40 @@
     "agy": {
       "gemini-4-neon": {
         "low": [
-          12,
+          11,
           0.51,
           25.9
         ],
         "medium": [
-          40,
+          39,
           1.84,
           39.9
         ],
         "high": [
-          64,
+          63,
           3.54,
           57.9
         ],
         "xhigh": [
-          64,
+          63,
           5.82,
           82
         ]
       },
       "gemini-4-carbon": {
         "low": [
-          11,
-          0.59,
+          12,
+          1.18,
           20.8
         ],
         "medium": [
-          39,
-          2.13,
+          40,
+          4.27,
           37.2
         ],
         "high": [
-          63,
-          4.12,
+          64,
+          8.23,
           58.3
         ]
       },
@@ -300,17 +327,17 @@
       "gemini-4-argon": {
         "low": [
           9,
-          0.48,
+          0.96,
           23.2
         ],
         "medium": [
           32,
-          1.74,
+          3.49,
           41.5
         ],
         "high": [
-          51,
-          3.36,
+          52,
+          6.72,
           64.9
         ]
       },
@@ -321,12 +348,12 @@
           11.5
         ],
         "medium": [
-          14,
+          15,
           0.82,
           20.5
         ],
         "high": [
-          22,
+          23,
           1.57,
           32.1
         ]

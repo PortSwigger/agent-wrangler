@@ -58,16 +58,17 @@ before launch with an error naming the valid options. Don't hand-edit it — cha
 
 **Codex** (`agent: "codex"`):
 - `gpt-6.2-sol` — GPT-6.2-Sol · Fast, go-to model for coding and everyday work
-- `gpt-6.2-astra` — GPT-6.2-Astra · Our most capable model for complex coding and professional work
-- `gpt-6.1-sol` — GPT-6.1-Sol · Previous generation model for coding and everyday work
+- `gpt-6.3-astra` — GPT-6.3-Astra · Our most capable and intuitive model
+- `gpt-6.2-astra` — GPT-6.2-Astra · Previous generation model for complex coding and professional work
 - `gpt-6.1-terra` — GPT-6.1 Terra · Efficient model that excels at visual understanding and computer use
+- `gpt-6.1-sol` — GPT-6.1-Sol · Previous generation model for coding and everyday work
 - `gpt-6-astra` — GPT-6-Astra · Previous generation model for complex coding and professional work
 - `gpt-6-sol` — GPT-6-Sol · Legacy model for coding and everyday work (default)
 - `gpt-6-luna` — GPT-6-Luna · Fast and affordable model for easier tasks
 - `gpt-5.6-sol` — GPT-5.6-Sol · Legacy model for coding and everyday work
 - `gpt-5.6-terra` — GPT-5.6-Terra · Legacy balanced model for agentic coding
 - `gpt-5.6-luna` — GPT-5.6-Luna · Legacy fast model for simpler tasks
-- `effort`: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`
+- `effort`: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`
 
 **agy** (`agent: "agy"`):
 - `gemini-4-neon` — Gemini 4 Neon (default)
