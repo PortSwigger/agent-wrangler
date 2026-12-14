@@ -346,7 +346,7 @@ export const claude = {
     modelLabel: (pane, parse) => parse(pane),
     contextPercent: (pane, parse) => parse(pane),
     imageCount: (pane, parse) => parse(pane),
-    backgroundShellPattern: /·\s*\d+\s+(?:shells?|monitors?)\b/,
+    backgroundShellPattern: /·\s*\d+\s+(?:shells?|monitors?|MCP tasks?|background tasks?)\b(?!\s+still\b)/,
     classify: (text, options, parse) => parse(text, options),
     editingKeys: { newline: '\x1b\r', wordLeft: '\x1bb', wordRight: '\x1bf', clearLine: '\x15' },
     clearKeys: ['C-u'],

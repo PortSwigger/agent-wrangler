@@ -91,6 +91,8 @@ test('archive: killJobsFirst with no live tmux still archives cleanly for a code
 
 test('KILL_JOBS_NUDGE has distinct wording for claude, codex and agy (no dedicated kill tool for codex or agy)', () => {
   assert.match(KILL_JOBS_NUDGE.claude, /KillShell/);
+  assert.match(KILL_JOBS_NUDGE.claude, /MCP tasks via the TaskStop tool/);
+  assert.doesNotMatch(KILL_JOBS_NUDGE.codex, /TaskStop/);
   assert.doesNotMatch(KILL_JOBS_NUDGE.codex, /KillShell/);
   assert.notEqual(KILL_JOBS_NUDGE.claude, KILL_JOBS_NUDGE.codex);
   assert.doesNotMatch(KILL_JOBS_NUDGE.agy, /KillShell/);

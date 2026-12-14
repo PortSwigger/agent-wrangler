@@ -531,6 +531,53 @@ test('hasBackgroundShell ignores unrelated "monitor" text in the scrollback', ()
   assert.equal(hasBackgroundShell(pane), false);
 });
 
+// Footers below are as Claude Code 2.1.346 drew them with a real background MCP task.
+test('hasBackgroundShell detects an MCP-task-only footer "1 MCP task"', () => {
+  const pane = [
+    '✻ Worked for 3s · done 12:20 PM · 1 MCP task still running',
+    '❯ ',
+    '  ◆ Sonnet 5.5 | ░░░░░░░░░░░░░░░ 4% (44.4k) | 👤 Enterprise',
+    '  ⏵⏵ auto mode on · 1 MCP task · ↓ to manage',
+  ].join('\n');
+  assert.equal(hasBackgroundShell(pane), true);
+});
+
+test('hasBackgroundShell detects the plural footer form "2 MCP tasks"', () => {
+  assert.equal(hasBackgroundShell('  ⏵⏵ auto mode on · 2 MCP tasks · ↓ to manage'), true);
+});
+
+test('hasBackgroundShell detects MCP tasks beside shells, which the footer counts as "background tasks"', () => {
+  assert.equal(hasBackgroundShell('  ⏵⏵ auto mode on · 3 background tasks · ↓ to manage'), true);
+  assert.equal(hasBackgroundShell('  ⏵⏵ auto mode on · 1 shell, 1 MCP task · ↓ to manage'), true);
+});
+
+test('hasBackgroundShell detects an MCP task footer truncated by a narrow pane', () => {
+  assert.equal(hasBackgroundShell('  ⏵⏵ auto mode on · 1 MCP task · ↓ to m…'), true);
+  assert.equal(hasBackgroundShell('  ⏵⏵ auto mode on · 1 MCP task'), true);
+  assert.equal(hasBackgroundShell('  ⏵⏵ auto mode on · 3 background tasks'), true);
+});
+
+test('hasBackgroundShell ignores MCP task text in the scrollback', () => {
+  const pane = [
+    '⏺ Started 1 MCP task for the export; 2 MCP tasks finished earlier.',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents',
+  ].join('\n');
+  assert.equal(hasBackgroundShell(pane), false);
+});
+
+test('hasBackgroundShell ignores a turn summary that said work was still running once the footer has cleared', () => {
+  const pane = [
+    '✻ Worked for 3s · done 12:20 PM · 1 MCP task still running',
+    '✻ Brewed for 3s · done 12:21 PM · 3 background tasks still running',
+    '✻ Baked for 2s · done 12:22 PM · 1 shell still',
+    '  running',
+    '❯ ',
+    '  ◆ Sonnet 5.5 | ░░░░░░░░░░░░░░░ 4% (45.1k) | 👤 Enterprise',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents',
+  ].join('\n');
+  assert.equal(hasBackgroundShell(pane), false);
+});
+
 test('hasBackgroundShell is false for empty pane text', () => {
   assert.equal(hasBackgroundShell(''), false);
 });

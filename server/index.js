@@ -35,6 +35,7 @@ import { createNotificationBlocks } from './notification-blocks.js';
 import { createNotificationReadiness } from './notification-readiness.js';
 import { mcpSeenAt } from './mcp-activity.js';
 import { runDispatch } from './dispatch-runner.js';
+import { createWakeHold, launchWithRetry } from './schedule-launch.js';
 import { runSessionAction } from './session-action-runner.js';
 import { deliverPrNudge } from './pr-nudge-runner.js';
 import { createSnoozeWakeSweeper } from './snooze-wake-runner.js';
@@ -1008,9 +1009,22 @@ function removePrLink(store, ownerId, url) {
 // Throws on a gone target — the caller turns that into a schedule-error.
 function performScheduleAction(action, now, scheduledBy) {
   if (!action || action.kind === 'dispatch') {
-    return runDispatch(action?.dispatch || {}, { sessionManager, taskStore, launchSource: 'schedule', scheduledBy }, now);
+    return launchWithRetry(() => runDispatch(action?.dispatch || {}, { sessionManager, taskStore, launchSource: 'schedule', scheduledBy }, now), {
+      outcome: (id) => sessionManager.launchOutcome(id),
+      relaunch: relaunchScheduled,
+      ready: () => !scheduleWakeHold(Date.now()),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
   }
   return runSessionAction(action, { sessionManager, tmuxFor, socketFor, scheduledBy });
+}
+
+async function relaunchScheduled(sessionId) {
+  const entry = sessionManager.entryFor(sessionId);
+  if (!entry || entry.archivedAt || entry.snooze) return false;
+  log(`[schedule] relaunching ${sessionId} after it exited during startup`);
+  await sessionManager.resume(sessionId, entry.cwd, { reason: 'schedule-retry', automatic: true, fresh: true });
+  return true;
 }
 
 // Fire one schedule (shared by the ~30s tick and schedule-run-now): perform its
@@ -1062,15 +1076,20 @@ async function runScheduleNow(id, opts) {
 // awaited and fireSchedule never throws). A one-off so overdue it's stale (older
 // than STALE_MS) is marked missed, not fired — a long-down server must not run a
 // stale one-off; a recurring slot never backlogs because markFired advances
-// strictly past now. One batched rebuild if anything happened.
+// strictly past now. One batched rebuild if anything happened. Nothing fires for
+// a settle period after a wake or a server start (see schedule-launch.js).
+const SCHEDULE_TICK_MS = 30000;
+const scheduleWakeHold = createWakeHold({ tickMs: SCHEDULE_TICK_MS });
 let schedulesTickInFlight = false;
 async function fireDueSchedules() {
+  if (scheduleWakeHold(Date.now())) return;
   if (schedulesTickInFlight) return;
   schedulesTickInFlight = true;
   try {
     const now = Date.now();
     let any = false;
     for (const s of scheduleStore.due(now)) {
+      if (scheduleWakeHold(Date.now())) break;
       if (s.when.kind === 'once' && now - Date.parse(s.when.runAt) > STALE_MS) {
         // Missed one-offs are deleted too: the schedule-missed toast is the only record wanted.
         scheduleStore.delete(s.id);
@@ -1940,7 +1959,7 @@ async function main() {
   const schedulePoll = setInterval(() => {
     backgroundWork('schedules', fireDueSchedules).catch(() => {});
     backgroundWork('snooze-wakes', fireDueSnoozeWakesTick).catch(() => {});
-  }, 30000);
+  }, SCHEDULE_TICK_MS);
   schedulePoll.unref();
 
   // Mail settle sweep: a fixed 10s window needs a finer cadence than the 30s
