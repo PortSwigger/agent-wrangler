@@ -1486,7 +1486,7 @@ export class SessionManager {
       if (!this.dead.has(prev?.tmux)) throw new Error('Only a launch that has exited can be relaunched fresh.');
       const started = adapter.presetsSessionId
         ? !remote && Boolean(await adapter.history.findFile(prev?.liveSessionId || sessionId))
-        : Boolean(prev?.liveSessionId);
+        : Boolean(prev?.liveSessionId) || Boolean(await this._lateLiveId(adapter, runtime, prev, sessionId, remote));
       if (started) throw new Error('This session already started a conversation, so it is not relaunched fresh.');
       freshAfterUpdate = true;
     } else if (adapterFor(agent).launch.recoverMissingConversation && !prev?.liveSessionId && !prev?.forkedFrom && this.dead.has(prev?.tmux)) {
@@ -1996,6 +1996,15 @@ export class SessionManager {
       await new Promise((r) => setTimeout(r, 150));
     }
     return null;
+  }
+
+  // A conversation the launch minted after _resolveLiveId gave up looking.
+  _lateLiveId(adapter, runtime, prev, sessionId, remote) {
+    const mintedAfter = Math.max(0, discoveryFloor(prev) - 2000);
+    const excludeIds = this._ownedLiveIds();
+    return remote
+      ? locationCodexId(runtime, prev, { since: mintedAfter, excludeIds })
+      : adapter.discoverLiveId({ sessionId, cwd: prev?.cwd, launchedAt: 0, mintedAfter, excludeIds });
   }
 
   _ownedLiveIds() {

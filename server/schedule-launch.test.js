@@ -93,3 +93,16 @@ test('a failed first launch is not retried', async () => {
   await assert.rejects(launchWithRetry(async () => { throw new Error('bad model'); }, deps), /bad model/);
   assert.equal(calls.outcome, 0);
 });
+
+test('a relaunch waits while a wake is settling', async () => {
+  const { calls, deps } = fakeDeps([{ state: 'failed', status: 1 }, { state: 'running' }]);
+  const readiness = [false, false, true];
+  const order = [];
+  await launchWithRetry(async () => ({ sessionId: 'S' }), {
+    ...deps,
+    ready: () => { const r = readiness.shift(); order.push(r ? 'ready' : 'held'); return r; },
+    relaunch: async (id) => { order.push('relaunch'); calls.relaunch.push(id); return true; },
+  });
+  assert.deepEqual(order, ['held', 'held', 'ready', 'relaunch']);
+  assert.deepEqual(calls.slept.slice(0, 3), [15000, 2000, 2000]);
+});

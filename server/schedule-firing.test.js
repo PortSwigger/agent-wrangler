@@ -190,3 +190,20 @@ test('a tick held after a wake leaves the slot due and fires once the hold lifts
   assert.equal(h.calls, 1);
   assert.equal(h.messages[0].type, 'schedule-fired');
 });
+
+test('a wake during an awaited launch leaves the rest of the batch due', async (t) => {
+  let finish;
+  const h = harness(t, () => new Promise((resolve) => { finish = resolve; }));
+  const first = h.create();
+  const second = h.create();
+  const batch = h.fireDueSchedules();
+  assert.equal(h.calls, 1);
+  h.advance(8 * 60000);
+  h.hold.on = true;
+  finish({ sessionId: 'SESSION' });
+  await batch;
+  assert.equal(h.calls, 1);
+  const due = h.reload().due(Date.parse('2026-11-16T09:00:00Z')).map((x) => x.id);
+  assert.equal(due.includes(first.id), false);
+  assert.equal(due.includes(second.id), true);
+});

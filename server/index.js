@@ -1012,6 +1012,7 @@ function performScheduleAction(action, now, scheduledBy) {
     return launchWithRetry(() => runDispatch(action?.dispatch || {}, { sessionManager, taskStore, launchSource: 'schedule', scheduledBy }, now), {
       outcome: (id) => sessionManager.launchOutcome(id),
       relaunch: relaunchScheduled,
+      ready: () => !scheduleWakeHold(Date.now()),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
   }
@@ -1088,6 +1089,7 @@ async function fireDueSchedules() {
     const now = Date.now();
     let any = false;
     for (const s of scheduleStore.due(now)) {
+      if (scheduleWakeHold(Date.now())) break;
       if (s.when.kind === 'once' && now - Date.parse(s.when.runAt) > STALE_MS) {
         // Missed one-offs are deleted too: the schedule-missed toast is the only record wanted.
         scheduleStore.delete(s.id);

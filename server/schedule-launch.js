@@ -30,8 +30,8 @@ export async function watchLaunch(sessionId, { outcome, sleep, watchMs = LAUNCH_
 }
 
 // `relaunch` returns false when the card should be left alone (archived or
-// snoozed in the meantime).
-export async function launchWithRetry(launch, { outcome, relaunch, sleep, delays = RELAUNCH_DELAYS_MS, watchMs, pollMs }) {
+// snoozed in the meantime). `ready` is false while a wake is settling.
+export async function launchWithRetry(launch, { outcome, relaunch, sleep, ready = () => true, delays = RELAUNCH_DELAYS_MS, watchMs, pollMs = LAUNCH_POLL_MS }) {
   const launched = await launch();
   for (let attempt = 0; ; attempt++) {
     const result = await watchLaunch(launched.sessionId, { outcome, sleep, watchMs, pollMs });
@@ -40,6 +40,7 @@ export async function launchWithRetry(launch, { outcome, relaunch, sleep, delays
       throw new Error(`The scheduled session exited during startup ${attempt + 1} times (exit ${result.status}): ${result.output || 'no output'}`);
     }
     await sleep(delays[attempt]);
+    while (!ready()) await sleep(pollMs);
     if (!(await relaunch(launched.sessionId))) return launched;
   }
 }

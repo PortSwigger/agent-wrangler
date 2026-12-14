@@ -4449,3 +4449,26 @@ test('a fresh relaunch refuses a live pane or a card that already has a conversa
   await assert.rejects(() => sm._doResume('started', os.tmpdir(), { fresh: true }), /already started a conversation/);
   assert.deepEqual(effects, []);
 });
+
+test('a fresh relaunch refuses a Codex card whose rollout appeared after discovery gave up', async () => {
+  const sm = smForDispatch();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-fresh-late-'));
+  const createdAt = Date.now() - 30_000;
+  const minted = new Date(createdAt + 5000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${minted.getFullYear()}-${pad(minted.getMonth() + 1)}-${pad(minted.getDate())}T${pad(minted.getHours())}-${pad(minted.getMinutes())}-${pad(minted.getSeconds())}`;
+  const uuid = '11111111-2222-4333-8444-555555555555';
+  const day = path.join(os.homedir(), '.codex', 'sessions', 'late');
+  fs.mkdirSync(day, { recursive: true });
+  const rollout = path.join(day, `rollout-${stamp}-${uuid}.jsonl`);
+  fs.writeFileSync(rollout, `${JSON.stringify({ type: 'session_meta', payload: { cwd: dir } })}\n`);
+  sm.map.set('cx', { agent: 'codex', tmux: 'cx_old', cwd: dir, intent: 'tidy', createdAt });
+  sm.dead = new Set(['cx_old']);
+  const effects = [];
+  sm.killForSession = async () => { effects.push('kill'); return []; };
+  sm._newSession = async () => { effects.push('launch'); };
+  await assert.rejects(() => sm._doResume('cx', dir, { fresh: true }), /already started a conversation/);
+  assert.deepEqual(effects, []);
+  fs.rmSync(rollout, { force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
