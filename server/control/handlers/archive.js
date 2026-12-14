@@ -17,9 +17,10 @@ export function unpushedFor(ids, ctx) {
 // pane. Wording is deliberately NEUTRAL ("terminal is about to be closed") so it's
 // accurate whichever teardown is happening; the agent's required action — stop the job
 // now — is identical either way, so there's no need for archive/restart to diverge.
-// Claude has a proper tool call for this (KillShell/TaskStop) that leaves a durable
-// transcript entry — unlike the client-side /tasks panel, which leaves zero trace and
-// is exactly what produces "No completion record was found" noise on the next resume.
+// Claude has a proper tool call for this (KillShell for shells, TaskStop for MCP
+// tasks) that leaves a durable transcript entry — unlike the client-side /tasks
+// panel, which leaves zero trace and is exactly what produces "No completion record
+// was found" noise on the next resume.
 // Codex has no equivalent dedicated tool (confirmed empirically: `write_stdin` can
 // only send Ctrl-C when the async command was started with a tty, which isn't
 // guaranteed, and its own `/stop` is a client-side action with the same
@@ -27,7 +28,7 @@ export function unpushedFor(ids, ctx) {
 // clean stop. agy's is the same best-effort ask, covering its subagents too.
 // Either way the bounded wait below tolerates it not clearing.
 export const KILL_JOBS_NUDGE = {
-  claude: "Heads up — this session's terminal is about to be closed. Please stop any running background shell(s) now via the KillShell tool.",
+  claude: "Heads up — this session's terminal is about to be closed. Please stop any running background shell(s) now via the KillShell tool, and any running MCP tasks via the TaskStop tool.",
   codex: "Heads up — this session's terminal is about to be closed. Please stop your background job(s) now if you can.",
   agy: "Heads up — this session's terminal is about to be closed. Please stop your background tasks and subagents now if you can.",
 };

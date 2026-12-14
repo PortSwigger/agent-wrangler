@@ -465,6 +465,12 @@ export function trustDialogState(paneText) {
 // "· 1 shell, 1 monitor" alongside a shell) and dies with the pane just the
 // same, so it counts as a background job too; it gets the same leading-middot
 // rule, which a monitor-only footer needs because no shell segment precedes it.
+// A background MCP task shows there too ("· 1 MCP task", verified on 2.1.346),
+// and once kinds mix the footer folds them into "· 3 background tasks"; both
+// die with the pane, so both count. The turn's summary line repeats the count
+// with the same leading middot ("· done 12:20 PM · 1 MCP task still running")
+// and stays in the scrollback after the work ends, so a count followed by
+// "still" is never the footer.
 // Codex's "N background terminal(s) running · /ps to view · /stop to close" is
 // distinctive enough on its own (verified against a real `codex` session).
 // Killing the pane kills these jobs regardless of agent; only Claude's CLI
