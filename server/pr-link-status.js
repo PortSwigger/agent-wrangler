@@ -30,4 +30,19 @@ export function withFetchedAt(links, fetchedAtFor) {
   });
 }
 
+// Runs one poll pass and writes each store at most once, at the end, even if the
+// pass throws.
+export async function batchLinkStatusWrites(stores, pass) {
+  try {
+    return await pass();
+  } finally {
+    for (const store of stores) store.flushLinkStatus();
+  }
+}
+
+export function removePrLinkFrom(links, url) {
+  const next = links.filter((l) => !(l.type === 'pr' && l.url === url));
+  return next.length === links.length ? null : next;
+}
+
 export const fetchedAtKey = (ownerId, url) => `${ownerId}\n${url}`;

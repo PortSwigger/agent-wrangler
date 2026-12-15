@@ -30,7 +30,7 @@ import { writeSecretEnvFile } from './launch-secrets.js';
 import { SESSION_TOKEN_ENV } from './mcp/client-config.js';
 import { STATUS_HOOK_PATH } from './status-hooks.js';
 import { writeJsonAtomic, readJsonOrLoud } from './atomic-json.js';
-import { applyPrLinkStatus, fetchedAtKey, withFetchedAt, withoutFetchedAt } from './pr-link-status.js';
+import { applyPrLinkStatus, fetchedAtKey, removePrLinkFrom, withFetchedAt, withoutFetchedAt } from './pr-link-status.js';
 import { isLegacyWorkerWorkflow } from './workflow.js';
 import { resolveTmuxBin } from './tmux-resolve.js';
 import { log, logWarn, logError, humanDuration } from './log.js';
@@ -1299,6 +1299,18 @@ export class SessionManager {
     const { changed, persist } = applyPrLinkStatus(link, { checkStatus, dirty, unresolvedCount, headSha });
     if (persist) this._linkStatusPending = true;
     return changed;
+  }
+
+  // The poller's removal of a merged or closed PR: saved with the pass's flush.
+  removePolledPrLink(sessionId, url) {
+    const entry = this.map.get(sessionId);
+    if (!entry) return false;
+    const next = removePrLinkFrom(entry.links || [], url);
+    if (!next) return false;
+    entry.links = next;
+    this._prFetchedAt.delete(fetchedAtKey(sessionId, url));
+    this._linkStatusPending = true;
+    return true;
   }
 
   flushLinkStatus() {

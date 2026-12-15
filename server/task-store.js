@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './data-dir.js';
 import { writeJsonAtomic, readJsonOrLoud } from './atomic-json.js';
-import { applyPrLinkStatus, fetchedAtKey, withFetchedAt, withoutFetchedAt } from './pr-link-status.js';
+import { applyPrLinkStatus, fetchedAtKey, removePrLinkFrom, withFetchedAt, withoutFetchedAt } from './pr-link-status.js';
 
 const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 
@@ -231,6 +231,18 @@ export class TaskStore {
     const { changed, persist } = applyPrLinkStatus(link, { checkStatus, dirty, unresolvedCount, headSha });
     if (persist) this._linkStatusPending = true;
     return changed;
+  }
+
+  // The poller's removal of a merged or closed PR: saved with the pass's flush.
+  removePolledPrLink(taskId, url) {
+    const task = this.tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    const next = removePrLinkFrom(task.links || [], url);
+    if (!next) return false;
+    task.links = next;
+    this._prFetchedAt.delete(fetchedAtKey(taskId, url));
+    this._linkStatusPending = true;
+    return true;
   }
 
   flushLinkStatus() {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TaskStore, ADHOC } from './task-store.js';
+import { batchLinkStatusWrites } from './pr-link-status.js';
 
 function tmpFile() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-tasks-')), 'tasks.json');
@@ -430,6 +431,56 @@ test('the fetch time is never persisted and is absent after a restart', () => {
   assert.equal(reloaded.updateLinkStatus(t.id, PR, 'passing', false, '2026-06-16T05:00:00Z', 0, 'aaa111'), false);
   assert.equal(reloaded.flushLinkStatus(), false);
   assert.equal(reloaded.getLinks(t.id)[0].checkStatusFetchedAt, '2026-06-16T05:00:00Z');
+});
+
+function sweepStore() {
+  const file = tmpFile();
+  const store = new TaskStore(file);
+  const t = store.createTask({ name: 'Login' });
+  const urls = [1, 2, 3].map((n) => `https://github.com/a/b/pull/${n}`);
+  store.setLinks(t.id, urls.map((url, i) => ({ type: 'pr', url, repo: 'a/b', number: i + 1, checkStatus: 'pending' })));
+  let writes = 0;
+  const save = store._save.bind(store);
+  store._save = () => { writes += 1; save(); };
+  return { store, t, file, urls, writes: () => writes };
+}
+
+test('a poll pass mixing merged-link removals and a status change writes once', async () => {
+  const { store, t, file, urls, writes } = sweepStore();
+  await batchLinkStatusWrites([store], async () => {
+    assert.equal(store.removePolledPrLink(t.id, urls[0]), true);
+    assert.equal(store.removePolledPrLink(t.id, urls[1]), true);
+    assert.equal(store.removePolledPrLink(t.id, urls[1]), false);
+    store.updateLinkStatus(t.id, urls[2], 'passing', false, 'now', 0, 'aaa111');
+    assert.equal(writes(), 0);
+  });
+  assert.equal(writes(), 1);
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].links;
+  assert.deepEqual(stored.map((l) => [l.url, l.checkStatus]), [[urls[2], 'passing']]);
+});
+
+test('a poll pass that throws still writes its pending changes once', async () => {
+  const { store, t, file, urls, writes } = sweepStore();
+  await assert.rejects(batchLinkStatusWrites([store], async () => {
+    store.removePolledPrLink(t.id, urls[0]);
+    store.updateLinkStatus(t.id, urls[1], 'failing', false, 'now', 0, 'aaa111');
+    throw new Error('gh failed');
+  }), /gh failed/);
+  assert.equal(writes(), 1);
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].links;
+  assert.deepEqual(stored.map((l) => l.checkStatus), ['failing', 'pending']);
+});
+
+test('a poll pass with nothing to change writes nothing', async () => {
+  const { store, t, urls, writes } = sweepStore();
+  store.updateLinkStatus(t.id, urls[0], 'pending', false, 'a', 0, 'aaa111');
+  store.flushLinkStatus();
+  const before = writes();
+  await batchLinkStatusWrites([store], async () => {
+    store.updateLinkStatus(t.id, urls[0], 'pending', false, 'b', 0, 'aaa111');
+    store.removePolledPrLink(t.id, 'https://github.com/a/b/pull/99');
+  });
+  assert.equal(writes(), before);
 });
 
 test('a fetch time left on disk by an older version is dropped on load', () => {

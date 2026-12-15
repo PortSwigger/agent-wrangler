@@ -3061,6 +3061,23 @@ test('updateLinkStatus saves nothing itself; flushLinkStatus writes once only wh
   assert.equal(mgr.getLinks('CARD1')[0].checkStatusFetchedAt, 't2');
 });
 
+test('removePolledPrLink drops the link in memory and leaves the write to flushLinkStatus', () => {
+  const mgr = freshManager();
+  let writes = 0;
+  mgr._save = () => { writes += 1; };
+  const url = 'https://github.com/a/b/pull/7';
+  mgr.setLinks('CARD1', [{ type: 'pr', url, repo: 'a/b', number: 7 }, { type: 'jira', key: 'ABC-1' }]);
+  writes = 0;
+  mgr.updateLinkStatus('CARD1', url, 'passing', false, 't1');
+  assert.equal(mgr.removePolledPrLink('CARD1', url), true);
+  assert.equal(mgr.removePolledPrLink('CARD1', url), false);
+  assert.equal(mgr.removePolledPrLink('NOPE', url), false);
+  assert.equal(writes, 0);
+  assert.deepEqual(mgr.getLinks('CARD1'), [{ type: 'jira', key: 'ABC-1' }]);
+  assert.equal(mgr.flushLinkStatus(), true);
+  assert.equal(writes, 1);
+});
+
 test('mappings.json never holds the fetch time, and a restart starts without it', () => {
   const file = path.join(DATA_DIR, 'mappings.json');
   const url = 'https://github.com/a/b/pull/7';

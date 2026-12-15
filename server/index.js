@@ -17,6 +17,7 @@ import { runtimeOffer, startupRuntimes } from './runtimes/offer.js';
 import { createStatusEventStore, createStatusEventHandler } from './status-events.js';
 import { worktreeStatus } from './worktree.js';
 import { TaskStore } from './task-store.js';
+import { batchLinkStatusWrites } from './pr-link-status.js';
 import { ScheduleStore } from './schedule-store.js';
 import { MailboxStore, UNREAD_TTL_MS } from './mailbox-store.js';
 import { readProvenance } from './extensions/provenance.js';
@@ -859,7 +860,7 @@ async function runPrStatusSweep(only) {
   // merged/closed line here, plus all three transition loops), so one tick can't
   // gate two of them on different defaults.
   const fixPrDefault = autoFixPrChecksDefault();
-  try {
+  await batchLinkStatusWrites([taskStore, sessionManager], async () => {
     for await (const { scope, ownerId, url, number, unresolvedCount, unresolvedThreads, previousUnresolvedCount, status: res, fetchedAt } of observePrLinks(links, { eligible: prOwnerLive })) {
       if (res == null || !prOwnerLive({ scope, ownerId })) continue;
       if (unresolvedThreads) threadsByUrl.set(url, unresolvedThreads);
@@ -872,7 +873,7 @@ async function runPrStatusSweep(only) {
       // either way (dropping a dead link is bookkeeping, not a notification).
       if (res.state === 'MERGED' || res.state === 'CLOSED') {
         if (res.state === 'MERGED' && scope === 'session') coreTelemetry.prMerged(ownerId);
-        if (removePrLink(store, ownerId, url)) {
+        if (store.removePolledPrLink(ownerId, url)) {
           changed = true;
           if (scope === 'session' && prNudgeEnabled(sessionManager.entryFor(ownerId), fixPrDefault)) {
             const target = tmuxFor(ownerId);
@@ -889,10 +890,7 @@ async function runPrStatusSweep(only) {
       freshKeys.add(`${scope}:${ownerId}:${url}`);
       if (typeof unresolvedCount === 'number') freshCountKeys.add(`${scope}:${ownerId}:${url}`);
     }
-  } finally {
-    taskStore.flushLinkStatus();
-    sessionManager.flushLinkStatus();
-  }
+  });
   // Detect check-status transitions only on the full sweep (the on-attach fast
   // path skips other links, so its baseline would be incomplete and re-fire).
   if (!only) {
@@ -995,16 +993,6 @@ async function runPrStatusSweep(only) {
     }
   }
   if (changed) await rebuild();
-}
-
-// Drop the pr link with this url from a store owner (getLinks/setLinks are
-// symmetric on both stores). Returns true iff a link was actually removed.
-function removePrLink(store, ownerId, url) {
-  const links = store.getLinks(ownerId);
-  const next = links.filter((l) => !(l.type === 'pr' && l.url === url));
-  if (next.length === links.length) return false;
-  store.setLinks(ownerId, next);
-  return true;
 }
 
 // Perform a schedule's action and return the session it acted on. `dispatch`
