@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planTeardown, teardownFolders, removeWorktreeContainers, composeProjectName, devcontainerProjectOf } from './devcontainer-teardown.js';
+import { planTeardown, teardownFolders, removeWorktreeContainers, listContainers, composeProjectName, devcontainerProjectOf } from './devcontainer-teardown.js';
 
 // A worktree that no longer exists, so its path is compared as written.
 const WT = '/work/trees/repo-job-1-fix';
@@ -54,16 +54,6 @@ test('planTeardown: takes the whole of the worktree\'s own project and nothing e
   assert.deepEqual(plan.volumes, [`${P}_gradle-cache`, `${P}_shell-history`]);
   assert.deepEqual(plan.images, [`${P}-app:latest`]);
   assert.deepEqual(plan.skipped, []);
-});
-
-test('planTeardown: a project that lost its containers is found by the folder\'s name', () => {
-  const m = machine();
-  m.containers = m.containers.filter((c) => c.project !== P);
-  const plan = planTeardown(WT, m);
-  assert.deepEqual(plan.containers, []);
-  assert.deepEqual(plan.volumes, [`${P}_gradle-cache`, `${P}_shell-history`]);
-  assert.deepEqual(plan.networks.map((n) => n.name), [`${P}_default`]);
-  assert.deepEqual(plan.images, [`${P}-app:latest`]);
 });
 
 test('planTeardown: nothing for a folder Docker holds nothing of', () => {
@@ -127,7 +117,10 @@ function fakeDocker(m = machine(), { fail = () => null } = {}) {
     if (args[0] === 'volume' && args[1] === 'ls') return m.volumes.map((v) => `${v.name}\t${v.project}`).join('\n');
     if (args[0] === 'network' && args[1] === 'ls') return m.networks.map((n) => `${n.id}\t${n.name}\t${n.project}`).join('\n');
     if (args[0] === 'image' && args[1] === 'ls') return m.images.map((i) => i.tag).join('\n');
-    if (args[0] === 'image' && args[1] === 'inspect') return args.slice(4).map((t) => m.images.find((i) => i.tag === t)?.project || '').join('\n');
+    const iso = (r) => (Number.isFinite(r?.created) ? new Date(r.created).toISOString().replace('Z', '123456Z') : '');
+    if (args[0] === 'image' && args[1] === 'inspect') return args.slice(4).map((t) => { const i = m.images.find((x) => x.tag === t); return `${i?.project || ''}\t${iso(i)}`; }).join('\n');
+    if (args[0] === 'volume' && args[1] === 'inspect') return args.slice(4).map((n) => `${n}\t${iso(m.volumes.find((v) => v.name === n))}`).join('\n');
+    if (args[0] === 'network' && args[1] === 'inspect') return args.slice(4).map((id) => `${id}\t${iso(m.networks.find((n) => n.id === id))}`).join('\n');
     return '';
   };
   const removals = () => calls.map((c) => c.args).filter((a) => a[0] === 'rm' || a[1] === 'rm');
@@ -202,4 +195,166 @@ test('removeWorktreeContainers: no-op when no container ever ran for the dir', a
 test('removeWorktreeContainers: degrades to [] when docker errors (never breaks the removal it follows)', async () => {
   const run = async () => { throw new Error('docker daemon not running'); };
   assert.deepEqual(await removeWorktreeContainers(WT, { run }), []);
+});
+
+// --- Proof of ownership: a container now, or the ledger's record of one. ---
+
+const T0 = Date.parse('2026-01-10T10:00:00Z');
+// The worktree's project after its containers are gone, every resource made
+// `at` (before the devcontainer was last seen, unless a test says otherwise).
+function leftovers(at = T0 - 60 * 1000) {
+  const m = machine();
+  m.containers = m.containers.filter((c) => c.project !== P);
+  for (const kind of ['volumes', 'networks', 'images']) for (const r of m[kind]) r.created = at;
+  return m;
+}
+const recorded = (others = []) => ({ claims: { [P]: { seenAt: T0, others } }, labels: [WT] });
+
+test('planTeardown: a deleted worktree that never ran Docker loses nothing, whatever holds its project\'s name', () => {
+  // No container and no record: the volumes, network and image under
+  // `<folder>_devcontainer` are another checkout's of the same name.
+  const plan = planTeardown(WT, leftovers());
+  assert.deepEqual([plan.containers, plan.networks, plan.volumes, plan.images, plan.projects], [[], [], [], [], []]);
+  assert.deepEqual(plan.skipped, [{ project: P, why: 'nothing recorded that this worktree ran it (1 network, 2 volumes, 1 image left)' }]);
+});
+
+test('planTeardown: an unrelated checkout with the same name and no containers left keeps everything', () => {
+  // Its devcontainer was seen, for its own path: that is no record of WT.
+  const elsewhere = { claims: {}, labels: [] };
+  const plan = planTeardown(WT, leftovers(), elsewhere);
+  assert.deepEqual([plan.networks, plan.volumes, plan.images], [[], [], []]);
+  assert.match(plan.skipped[0].why, /nothing recorded/);
+});
+
+test('planTeardown: a project recorded for the worktree is removed after its containers are gone', () => {
+  const plan = planTeardown(WT, leftovers(), recorded());
+  assert.deepEqual(plan.projects, [P]);
+  assert.deepEqual(plan.volumes, [`${P}_gradle-cache`, `${P}_shell-history`]);
+  assert.deepEqual(plan.networks.map((n) => n.name), [`${P}_default`]);
+  assert.deepEqual(plan.images, [`${P}-app:latest`]);
+  assert.deepEqual(plan.skipped, []);
+});
+
+test('planTeardown: a project also seen running for another folder is left whole', () => {
+  const plan = planTeardown(WT, leftovers(), recorded(['/other/repo-job-1-fix']));
+  assert.deepEqual([plan.networks, plan.volumes, plan.images, plan.projects], [[], [], [], []]);
+  assert.deepEqual(plan.skipped, [{ project: P, why: 'it was also seen running for /other/repo-job-1-fix' }]);
+});
+
+test('planTeardown: a record is stale once anything joined the project after its devcontainer was last seen', () => {
+  const m = leftovers();
+  m.volumes.find((v) => v.name === `${P}_gradle-cache`).created = T0 + 60 * 60 * 1000;
+  const plan = planTeardown(WT, m, recorded());
+  assert.deepEqual([plan.networks, plan.volumes, plan.images, plan.projects], [[], [], [], []]);
+  assert.match(plan.skipped[0].why, /1 of its 4 volumes, networks and images were made after its devcontainer was last seen/);
+  // Inside the slack (a sighting saved late, a skewed VM clock) it still goes.
+  m.volumes.find((v) => v.name === `${P}_gradle-cache`).created = T0 + 5 * 60 * 1000;
+  assert.equal(planTeardown(WT, m, recorded()).volumes.length, 2);
+});
+
+test('planTeardown: a recorded project whose leftovers cannot be dated is left whole', () => {
+  const m = leftovers();
+  delete m.networks[0].created;
+  assert.deepEqual(planTeardown(WT, m, recorded()).volumes, []);
+});
+
+test('planTeardown: a container that is there now is proof by itself, and nothing needs dating', () => {
+  const m = machine();
+  m.containers = m.containers.filter((c) => c.id !== 'db');
+  const plan = planTeardown(WT, m);
+  assert.deepEqual(plan.containers, ['app']);
+  assert.deepEqual(plan.volumes, [`${P}_gradle-cache`, `${P}_shell-history`]);
+});
+
+test('planTeardown: a sidecar left in a recorded project goes with it; in an unproven one it stays', () => {
+  const m = machine();
+  m.containers = m.containers.filter((c) => c.id !== 'app');
+  for (const kind of ['volumes', 'networks', 'images']) for (const r of m[kind]) r.created = T0 - 1000;
+  assert.deepEqual(planTeardown(WT, m, recorded()).containers, ['db']);
+  const unproven = planTeardown(WT, m);
+  assert.deepEqual([unproven.containers, unproven.volumes], [[], []]);
+});
+
+test('planTeardown: a folder Docker labelled by another spelling is matched by the spelling the ledger kept', () => {
+  const m = machine();
+  for (const c of m.containers) if (c.folder === WT) c.folder = '/private/work/trees/repo-job-1-fix';
+  assert.deepEqual(planTeardown(WT, m).containers, [], 'the folder is gone, so the symlink cannot be resolved');
+  const plan = planTeardown(WT, m, { claims: { [P]: { seenAt: T0, others: [] } }, labels: ['/private/work/trees/repo-job-1-fix'] });
+  assert.deepEqual(plan.containers, ['app', 'db']);
+  assert.deepEqual(plan.projects, [P]);
+});
+
+// A ledger double: records what it was told, answers with `claims`.
+function fakeLedger(proof = { claims: {}, labels: [] }) {
+  const l = { observed: [], proof };
+  l.observe = (containers, opts) => l.observed.push({ ids: containers.map((c) => c.id), worktreeOf: opts?.worktreeOf });
+  l.claimsOf = () => l.proof;
+  return l;
+}
+
+test('teardownFolders: tells the ledger what the containers prove before it removes any', async () => {
+  const d = fakeDocker();
+  const ledger = fakeLedger();
+  const worktreeOf = () => WT;
+  let removedBeforeTold = false;
+  const run = async (args, opts) => { if (args[0] === 'rm' && !ledger.observed.length) removedBeforeTold = true; return d.run(args, opts); };
+  await teardownFolders([WT], { run, ledger, worktreeOf });
+  assert.equal(removedBeforeTold, false);
+  assert.deepEqual(ledger.observed.map((o) => o.ids), [['app', 'db', 'main-app', 'stack-api', 'fixture']]);
+  assert.equal(ledger.observed[0].worktreeOf, worktreeOf);
+});
+
+test('teardownFolders: removes a recorded project that has no container left, after dating what it holds', async () => {
+  const m = leftovers();
+  const d = fakeDocker(m);
+  const res = await teardownFolders([WT], { run: d.run, ledger: fakeLedger(recorded()) });
+  assert.deepEqual(d.removals(), [
+    ['network', 'rm', 'n1'],
+    ['volume', 'rm', `${P}_gradle-cache`],
+    ['volume', 'rm', `${P}_shell-history`],
+    ['image', 'rm', `${P}-app:latest`],
+  ]);
+  assert.deepEqual(res.folders[0].failed, []);
+  const inspected = d.calls.map((c) => c.args).filter((a) => a[1] === 'inspect' && a[0] !== 'image').map((a) => [a[0], ...a.slice(4)]);
+  assert.deepEqual(inspected, [['volume', `${P}_gradle-cache`, `${P}_shell-history`, 'repo_devcontainer_claude-config'], ['network', 'n1']], 'only the recorded project is dated');
+});
+
+test('teardownFolders: with no record and no container, removes nothing and says what was left', async () => {
+  const d = fakeDocker(leftovers());
+  const res = await teardownFolders([WT], { run: d.run, ledger: fakeLedger() });
+  assert.deepEqual(d.removals(), []);
+  assert.deepEqual(res.folders.map((f) => [f.folder, f.projects, f.skipped.map((s) => s.project)]), [[WT, [], [P]]]);
+  assert.ok(!d.calls.some((c) => c.args[1] === 'inspect' && c.args[0] !== 'image'), 'nothing recorded, nothing dated');
+});
+
+test('teardownFolders: a recorded project that something else has used since is left whole', async () => {
+  const m = leftovers();
+  m.images[0].created = T0 + 24 * 60 * 60 * 1000;
+  const d = fakeDocker(m);
+  const res = await teardownFolders([WT], { run: d.run, ledger: fakeLedger(recorded()) });
+  assert.deepEqual(d.removals(), []);
+  assert.match(res.folders[0].skipped[0].why, /made after its devcontainer was last seen/);
+});
+
+test('teardownFolders: a dry run tells the ledger nothing', async () => {
+  const ledger = fakeLedger();
+  await teardownFolders([WT], { run: fakeDocker().run, ledger, dryRun: true });
+  assert.deepEqual(ledger.observed, []);
+});
+
+test('removeWorktreeContainers: tells the ledger what the containers prove before removing them', async () => {
+  const d = fakeDocker();
+  const ledger = fakeLedger();
+  const order = [];
+  const run = async (args, opts) => { order.push(args[0]); return d.run(args, opts); };
+  ledger.observe = () => order.push('observe');
+  assert.deepEqual(await removeWorktreeContainers(WT, { run, ledger }), ['app', 'db']);
+  assert.deepEqual(order, ['ps', 'observe', 'rm']);
+});
+
+test('listContainers: can be narrowed to the containers a devcontainer CLI started', async () => {
+  const d = fakeDocker();
+  await listContainers(d.run, { devcontainersOnly: true });
+  const args = d.calls[0].args;
+  assert.equal(args[args.indexOf('--filter') + 1], 'label=devcontainer.local_folder');
 });

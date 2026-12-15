@@ -185,9 +185,9 @@ Environment variables:
   isn't enough on Linux: the server also binds loopback-only by default, so pair it with
   `AW_BIND_HOST=0.0.0.0` (below) or the container still can't reach the session API even once
   it's dialing the right address
-- `AW_DEVCONTAINER_REAP` — set to `0` to stop Agent Wrangler removing a worktree's devcontainer
-  (containers, network, volumes and its own image) from Docker once the worktree folder is gone
-  (default: on). See [Board and sessions](docs/board-and-sessions.md)
+- `AW_DEVCONTAINER_REAP` — set to `0` to stop Agent Wrangler noting which devcontainer runs for which
+  worktree and removing that devcontainer (containers, network, volumes and its own image) from Docker
+  once the worktree folder is gone (default: on). See [Board and sessions](docs/board-and-sessions.md)
 - `AW_BIND_HOST` — interface the board server and the session API listen on (default `127.0.0.1`,
   loopback-only; the deck itself always stays on loopback); set to `0.0.0.0` when a devcontainer
   session needs to reach the session API from inside its container. Every session API request needs
