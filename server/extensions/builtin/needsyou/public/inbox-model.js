@@ -89,6 +89,14 @@ export const isUnread = (item) => item?.state === 'open' && item.readAt === null
 // Only what stops a session interrupts the human (spec "Interrupt only when work has stopped").
 export const stopsWork = (item) => item?.kind === 'blocked' || item?.blocking === true;
 
+// This extension's own state comes from api.state(): reading it off the core
+// graph is a deprecated board surface. Everything else here reads one graph
+// carrying `inbox` beside the core `sessions` and `history` it needs.
+export function withInbox(api, graph) {
+  if (!graph || typeof api?.state !== 'function') return graph;
+  return { sessions: graph.sessions, history: graph.history, inbox: api.state()?.inbox ?? null };
+}
+
 export function inboxOf(graph) {
   const inbox = graph?.inbox;
   return inbox && Array.isArray(inbox.items) ? inbox : null;

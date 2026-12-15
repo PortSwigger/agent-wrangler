@@ -1,4 +1,5 @@
 import { ICONS } from './icons.js';
+import { withInbox } from './inbox-model.js';
 
 // "Can ask the human" card action (contracts §8). Spawned sessions route their
 // questions to their orchestrator by default; top-level sessions ask the human.
@@ -18,7 +19,7 @@ export const CAN_ASK_LABEL = 'Let it ask you directly';
 
 export function canAskItems(session, graph, api) {
   const sid = session?.sessionId;
-  const entry = sid ? graph?.inbox?.sessions?.[sid] : null;
+  const entry = sid ? withInbox(api, graph)?.inbox?.sessions?.[sid] : null;
   if (!entry) return [];
   const override = typeof entry.canAskOverride === 'boolean' ? entry.canAskOverride : null;
   const spawned = !!entry.spawnedBy;

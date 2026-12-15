@@ -564,6 +564,43 @@ test('retrying the same URL while it is still cloning is refused, and the query 
 // module, so activating the new one would run two versions of one extension at
 // once. Any id already carrying a row takes this path, a quarantined one
 // included — a fix-by-reinstall still needs the restart.
+test('an id a builtin owns is refused before disclosure, with or without a saved install record', async () => {
+  for (const record of [null, { id: 'notes', originUrl: URL_NOTES, sha: 'a'.repeat(40), generation: '0123456789abcdef', requires: [] }]) {
+    reset();
+    if (record) putRecord(record);
+    const before = readProvenance().notes ?? null;
+    const c = ctx([{ id: 'notes', label: 'Notes', external: false }]);
+    useFakes();
+    await assert.rejects(() => extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, c), /Notes is built in to Agent Wrangler, so it cannot be installed/);
+    assert.equal(reply(c, 'ext-install-disclosure'), undefined);
+    assert.deepEqual(readProvenance().notes ?? null, before, 'a saved record is left exactly as it was');
+    assert.equal(fs.existsSync(generationRoot('notes')), false);
+    assert.deepEqual(fs.readdirSync(tmpDir()), [], 'the staging dir is swept');
+  }
+  reset();
+});
+
+test('a builtin that appears between disclosure and consent still refuses the install', async () => {
+  reset();
+  const disclosure = await disclose(ctx());
+  const c = ctx([{ id: 'notes', label: 'Notes', external: false }]);
+  await assert.rejects(() => extConsentHandler.handler({ type: 'ext-consent', tempId: disclosure.tempId, approve: true }, c), /built in to Agent Wrangler/);
+  assert.equal(reply(c, 'ext-install-done'), undefined);
+  assert.equal(readProvenance().notes, undefined);
+  assert.equal(fs.existsSync(generationRoot('notes')), false);
+  reset();
+});
+
+test('an id folded into core is refused before disclosure', async () => {
+  reset();
+  const c = ctx();
+  useFakes({ id: 'aw-codex-policy' });
+  await assert.rejects(() => extInstallHandler.handler({ type: 'ext-install', url: URL_NOTES }, c), /built in now/);
+  assert.equal(reply(c, 'ext-install-disclosure'), undefined);
+  assert.equal(readProvenance()['aw-codex-policy'], undefined);
+  reset();
+});
+
 test('installing over an id that already has a row is an update: restart, not live', async () => {
   reset();
   const c = ctx([{ id: 'notes', label: 'Notes', defaultEnabled: true, external: true }]);

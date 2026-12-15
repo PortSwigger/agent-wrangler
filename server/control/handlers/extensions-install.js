@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import semver from 'semver';
 import { validateManifest } from '../../extensions/index.js';
 import { externalDir, generationRoot, generationDir, tmpDir, ensureDirs, isValidExtensionId, readProvenance, recordFor, putRecord, removeRecord, setAutoUpdate, setEarlyAdopter, trackedBranch, pinnedUpdateReason } from '../../extensions/provenance.js';
-import { unconsentedCapabilities, admitExternal, importViolation } from '../../extensions/external.js';
+import { unconsentedCapabilities, admitExternal, importViolation, foldedIntoCore } from '../../extensions/external.js';
 import { assertAllowedUrl, cloneTo, readHead, lockDependencies, npmCi, lsRemoteHead, commitsSince, readDeclaration, assertExactRef, commitRelation, MissingLockfileError, MissingDeclarationError } from '../../extensions/install.js';
 import { HOST_API_VERSION, V1_SHIM_VERSION, servesRange, isValidRange } from '../../host-api/version.js';
 import { log } from '../../log.js';
@@ -337,6 +337,13 @@ async function loadStagedManifest(dir) {
   return manifest;
 }
 
+// An id core ships, or one folded into core, is never installed: it would sit
+// beside the built-in under the same id, or double up with it.
+function coreOwns(ctx, id, label) {
+  if (ctx.ext.list.some((e) => e.id === id && !e.external)) return `${label || id} is built in to Agent Wrangler, so it cannot be installed.`;
+  return foldedIntoCore(id);
+}
+
 export const extInstallHandler = {
   type: 'ext-install',
   async handler(msg, ctx) {
@@ -372,6 +379,8 @@ export const extInstallHandler = {
         if (err instanceof MissingDeclarationError) throw new Error('This repository declares no "wranglerExtension" block in its package.json. An external extension must declare its id, label and requires there so they can be shown to you without running any of its code.');
         throw err;
       }
+      const owned = coreOwns(ctx, declared.id, declared.label);
+      if (owned) throw new Error(owned);
       // Refused BEFORE anything else is read or shown: there is no point asking
       // a human to consent to an update this server would then fail to load.
       // This reads the package.json copy of the range; ext-consent checks the
@@ -476,6 +485,8 @@ export const extConsentHandler = {
       // manifest is validated and held to what was disclosed.
       const manifest = await loadStagedManifest(dir);
       assertManifestMatchesDeclaration(manifest, declared);
+      const owned = coreOwns(ctx, manifest.id, declared.label);
+      if (owned) throw new Error(owned);
       // The authoritative engines check — the declaration's copy is optional and
       // may be missing or stale. Still before anything touches `dest`, so a
       // refused update leaves the installed version exactly where it was.

@@ -19,7 +19,7 @@ export function sessionQueue(graph, sessionId) {
   return queueOrder(inbox.items.filter((i) => i.sessionId === sessionId));
 }
 
-export function createPill({ onGraph = () => {}, onOpen = () => {} } = {}) {
+export function createPill({ toGraph = (graph) => graph, onGraph = () => {}, onOpen = () => {} } = {}) {
   return {
     id: 'inbox',
     label: 'Needs you',
@@ -41,7 +41,8 @@ export function createPill({ onGraph = () => {}, onOpen = () => {} } = {}) {
       });
       el.appendChild(btn);
     },
-    update(el, session, graph) {
+    update(el, session, raw) {
+      const graph = toGraph(raw);
       onGraph(graph);
       const btn = el.querySelector('.ibx-pill');
       if (!btn) return;

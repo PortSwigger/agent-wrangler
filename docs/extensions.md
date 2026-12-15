@@ -1452,7 +1452,9 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   panel keys every row by id, so a second row could be neither selected nor
   uninstalled. `primeExtensions` therefore leaves any installed copy of a
   builtin's id out of the list entirely, records it on `ext.shadowed`, and
-  `server/index.js` logs it at each boot while its directory exists. **`hideTool` is the one surface that shapes tools an
+  `server/index.js` logs it at each boot while its directory exists. `ext-install`
+  refuses an id a builtin owns, or one in `FOLDED_INTO_CORE`, straight after reading
+  its declaration, and `ext-consent` checks again before writing anything. **`hideTool` is the one surface that shapes tools an
   extension does NOT own, and it is a VETO that fails OPEN** — `buildMcpServer`
   filters `activeTools()` per request through `deps.ext.hideTool`, a throwing
   filter hides nothing and is logged, because this is a UX narrowing over an

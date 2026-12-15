@@ -47,10 +47,11 @@ test('buildMcpServer advertises the registered tools in tools/list', async () =>
 test('deps.ext.hideTool drops a tool from one caller\'s listing only', async () => {
   const asked = [];
   const deps = { ...fakeDeps(), ext: { hideTool: (caller, tool) => { asked.push([caller, tool]); return caller === 'JOB1' && tool === 'spawn_session'; } } };
-  const hidden = await connect(deps, 'JOB1');
+  const tools = activeTools({ ext: NO_EXT });
+  const hidden = await connect(deps, 'JOB1', { tools });
   assert.ok(!(await hidden.client.listTools()).tools.map((t) => t.name).includes('spawn_session'));
   await hidden.server.close();
-  const shown = await connect(deps, 'CARD1');
+  const shown = await connect(deps, 'CARD1', { tools });
   assert.ok((await shown.client.listTools()).tools.map((t) => t.name).includes('spawn_session'));
   await shown.server.close();
   assert.ok(asked.some(([c, t]) => c === 'JOB1' && t === 'spawn_session'));

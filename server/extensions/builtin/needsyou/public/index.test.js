@@ -73,6 +73,20 @@ test('registers the view, the card pill and the card action', () => {
   assert.equal(typeof c.contributions['card.action'].items, 'function');
 });
 
+test('its own state is read from api.state(), never off the core graph', () => {
+  const c = loadClient();
+  const g = graphOf([statusItem()]);
+  c.api.state = () => ({ inbox: g.inbox });
+  const core = new Proxy({ ...g }, { get(t, k) { if (k === 'inbox') throw new Error('read graph.inbox'); return t[k]; } });
+  c.update(core);
+  assert.equal(c.contributions.view.badge(core), 1);
+  const pill = c.pillEl('s1');
+  c.contributions['card.pill'].update(pill.el, pill.session, core);
+  assert.equal(pill.el.querySelector('.ibx-pill-count').textContent, '1');
+  assert.equal(c.contributions['card.action'].items({ sessionId: 's1' }, core, c.api).length, 1);
+  assert.equal(c.observed.length, 1, 'the view and the pill share one view of each core graph');
+});
+
 test('the badge is graph.inbox.open', () => {
   const c = loadClient();
   const g = graphOf([statusItem(), item({ readAt: 3 }), failedItem(), item({ state: 'resolved', resolvedReason: 'dismissed' })]);
