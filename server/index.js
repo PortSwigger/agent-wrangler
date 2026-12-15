@@ -859,34 +859,39 @@ async function runPrStatusSweep(only) {
   // merged/closed line here, plus all three transition loops), so one tick can't
   // gate two of them on different defaults.
   const fixPrDefault = autoFixPrChecksDefault();
-  for await (const { scope, ownerId, url, number, unresolvedCount, unresolvedThreads, previousUnresolvedCount, status: res, fetchedAt } of observePrLinks(links, { eligible: prOwnerLive })) {
-    if (res == null || !prOwnerLive({ scope, ownerId })) continue;
-    if (unresolvedThreads) threadsByUrl.set(url, unresolvedThreads);
-    const store = scope === 'task' ? taskStore : sessionManager;
-    // A merged/closed PR is dead: drop its link automatically (any pr link,
-    // however it was attached). Nudge a live owning session's pane, like the
-    // checks notifier — and gated the same way (prNudgeEnabled): this is a PR pane
-    // line like any other, so the auto-fix toggle silences it too. A dormant
-    // session or task-scope link is silent regardless; the link is still removed
-    // either way (dropping a dead link is bookkeeping, not a notification).
-    if (res.state === 'MERGED' || res.state === 'CLOSED') {
-      if (res.state === 'MERGED' && scope === 'session') coreTelemetry.prMerged(ownerId);
-      if (removePrLink(store, ownerId, url)) {
-        changed = true;
-        if (scope === 'session' && prNudgeEnabled(sessionManager.entryFor(ownerId), fixPrDefault)) {
-          const target = tmuxFor(ownerId);
-          if (target) {
-            const phrase = `${res.state === 'MERGED' ? 'merged' : 'closed'} — link removed`;
-            paneDeferral.deliverOrDefer({ id: ownerId, text: prPaneLine(number, url, phrase), tmux: target, socket: socketFor(ownerId) }).catch(() => {});
+  try {
+    for await (const { scope, ownerId, url, number, unresolvedCount, unresolvedThreads, previousUnresolvedCount, status: res, fetchedAt } of observePrLinks(links, { eligible: prOwnerLive })) {
+      if (res == null || !prOwnerLive({ scope, ownerId })) continue;
+      if (unresolvedThreads) threadsByUrl.set(url, unresolvedThreads);
+      const store = scope === 'task' ? taskStore : sessionManager;
+      // A merged/closed PR is dead: drop its link automatically (any pr link,
+      // however it was attached). Nudge a live owning session's pane, like the
+      // checks notifier — and gated the same way (prNudgeEnabled): this is a PR pane
+      // line like any other, so the auto-fix toggle silences it too. A dormant
+      // session or task-scope link is silent regardless; the link is still removed
+      // either way (dropping a dead link is bookkeeping, not a notification).
+      if (res.state === 'MERGED' || res.state === 'CLOSED') {
+        if (res.state === 'MERGED' && scope === 'session') coreTelemetry.prMerged(ownerId);
+        if (removePrLink(store, ownerId, url)) {
+          changed = true;
+          if (scope === 'session' && prNudgeEnabled(sessionManager.entryFor(ownerId), fixPrDefault)) {
+            const target = tmuxFor(ownerId);
+            if (target) {
+              const phrase = `${res.state === 'MERGED' ? 'merged' : 'closed'} — link removed`;
+              paneDeferral.deliverOrDefer({ id: ownerId, text: prPaneLine(number, url, phrase), tmux: target, socket: socketFor(ownerId) }).catch(() => {});
+            }
           }
         }
+        continue;
       }
-      continue;
+      if (store.updateLinkStatus(ownerId, url, res.checkStatus, res.dirty, fetchedAt,
+        unresolvedCount ?? previousUnresolvedCount, res.headSha)) changed = true;
+      freshKeys.add(`${scope}:${ownerId}:${url}`);
+      if (typeof unresolvedCount === 'number') freshCountKeys.add(`${scope}:${ownerId}:${url}`);
     }
-    if (store.updateLinkStatus(ownerId, url, res.checkStatus, res.dirty, fetchedAt,
-      unresolvedCount ?? previousUnresolvedCount, res.headSha)) changed = true;
-    freshKeys.add(`${scope}:${ownerId}:${url}`);
-    if (typeof unresolvedCount === 'number') freshCountKeys.add(`${scope}:${ownerId}:${url}`);
+  } finally {
+    taskStore.flushLinkStatus();
+    sessionManager.flushLinkStatus();
   }
   // Detect check-status transitions only on the full sweep (the on-attach fast
   // path skips other links, so its baseline would be incomplete and re-fire).

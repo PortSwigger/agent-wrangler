@@ -3013,7 +3013,7 @@ test('updateLinkStatus writes checkStatus/headSha/dirty onto the matching sessio
   assert.equal(mgr.updateLinkStatus('CARD1', 'https://github.com/a/b/pull/999', 'passing', false, 'x'), false);
 });
 
-test('updateLinkStatus returns false when checkStatus AND dirty are unchanged (timestamp still bumped)', () => {
+test('updateLinkStatus returns false when checkStatus AND dirty are unchanged (in-memory fetch time still bumped)', () => {
   const mgr = freshManager();
   mgr.setLinks('CARD1', [{ type: 'pr', url: 'https://github.com/a/b/pull/7', repo: 'a/b', number: 7 }]);
   assert.equal(mgr.updateLinkStatus('CARD1', 'https://github.com/a/b/pull/7', 'failing', false, '2026-06-16T00:00:00Z'), true);
@@ -3040,6 +3040,51 @@ test('updateLinkStatus writes unresolvedCount but excludes it from the changed c
   assert.equal(mgr.updateLinkStatus('CARD1', 'https://github.com/a/b/pull/7', 'failing', false, 'z', 5), true);
 });
 
+
+test('updateLinkStatus saves nothing itself; flushLinkStatus writes once only when a persisted field changed', () => {
+  const mgr = freshManager();
+  let writes = 0;
+  mgr._save = () => { writes += 1; };
+  const url = 'https://github.com/a/b/pull/7';
+  mgr.setLinks('CARD1', [{ type: 'pr', url, repo: 'a/b', number: 7 }]);
+  mgr.setLinks('CARD2', [{ type: 'pr', url, repo: 'a/b', number: 7 }]);
+  writes = 0;
+  mgr.updateLinkStatus('CARD1', url, 'passing', false, 't1', 0, 'aaa111');
+  mgr.updateLinkStatus('CARD2', url, 'passing', false, 't1', 0, 'aaa111');
+  assert.equal(writes, 0);
+  assert.equal(mgr.flushLinkStatus(), true);
+  assert.equal(writes, 1);
+  mgr.updateLinkStatus('CARD1', url, 'passing', false, 't2', 0, 'aaa111');
+  mgr.updateLinkStatus('CARD2', url, 'passing', false, 't2', 0, 'aaa111');
+  assert.equal(mgr.flushLinkStatus(), false);
+  assert.equal(writes, 1);
+  assert.equal(mgr.getLinks('CARD1')[0].checkStatusFetchedAt, 't2');
+});
+
+test('mappings.json never holds the fetch time, and a restart starts without it', () => {
+  const file = path.join(DATA_DIR, 'mappings.json');
+  const url = 'https://github.com/a/b/pull/7';
+  try {
+    const mgr = new SessionManager();
+    mgr.map.clear();
+    mgr.setLinks('CARD1', [{ type: 'pr', url, repo: 'a/b', number: 7, checkStatusFetchedAt: 'stale' }]);
+    mgr.updateLinkStatus('CARD1', url, 'failing', true, '2026-06-16T00:00:00Z', 3, 'aaa111');
+    assert.equal(mgr.flushLinkStatus(), true);
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8')).CARD1.links[0];
+    assert.equal('checkStatusFetchedAt' in stored, false);
+    assert.deepEqual([stored.checkStatus, stored.dirty, stored.unresolvedCount, stored.headSha], ['failing', true, 3, 'aaa111']);
+
+    const restarted = new SessionManager();
+    assert.equal(restarted.getLinks('CARD1')[0].checkStatusFetchedAt, undefined);
+    assert.deepEqual(restarted.prLinks()[0], { ownerId: 'CARD1', url, number: 7, checkStatus: 'failing', headSha: 'aaa111', dirty: true, unresolvedCount: 3 });
+    const before = fs.statSync(file).mtimeMs;
+    assert.equal(restarted.updateLinkStatus('CARD1', url, 'failing', true, '2026-06-16T01:00:00Z', 3, 'aaa111'), false);
+    assert.equal(restarted.flushLinkStatus(), false);
+    assert.equal(fs.statSync(file).mtimeMs, before);
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+});
 
 const cand = (over = {}) => ({
   sessionId: 's', managed: true, attached: false, status: 'idle',

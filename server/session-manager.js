@@ -30,6 +30,7 @@ import { writeSecretEnvFile } from './launch-secrets.js';
 import { SESSION_TOKEN_ENV } from './mcp/client-config.js';
 import { STATUS_HOOK_PATH } from './status-hooks.js';
 import { writeJsonAtomic, readJsonOrLoud } from './atomic-json.js';
+import { applyPrLinkStatus, fetchedAtKey, withFetchedAt, withoutFetchedAt } from './pr-link-status.js';
 import { isLegacyWorkerWorkflow } from './workflow.js';
 import { resolveTmuxBin } from './tmux-resolve.js';
 import { log, logWarn, logError, humanDuration } from './log.js';
@@ -508,6 +509,8 @@ export class SessionManager {
     this._runWork = runWork;
     this.map = new Map(); // sessionId -> { short, tmux, cwd, intent, model, createdAt, worktree?, archivedAt? }
     this._snoozeGen = new Map(); // sessionId -> setSnooze count (see snoozeGeneration)
+    this._prFetchedAt = new Map();
+    this._linkStatusPending = false;
     this.alive = new Set(); // tmux session names with a live (non-dead) pane
     this.dead = new Set(); // tmux sessions kept by remain-on-exit after their command exited
     this.deadStatus = new Map(); // dead tmux name -> pane exit code (absent if tmux didn't report one)
@@ -1242,7 +1245,9 @@ export class SessionManager {
   // Read a session's links (by card id). Empty for an unmapped session.
   getLinks(sessionId) {
     const entry = this.map.get(sessionId);
-    return entry && Array.isArray(entry.links) ? [...entry.links] : [];
+    return entry && Array.isArray(entry.links)
+      ? withFetchedAt(entry.links, (url) => this._prFetchedAt.get(fetchedAtKey(sessionId, url)))
+      : [];
   }
 
   // Replace a session's whole link list (the MCP set_links session scope).
@@ -1261,8 +1266,7 @@ export class SessionManager {
       };
       this.map.set(sessionId, entry);
     }
-    const next = Array.isArray(links) ? [...links] : [];
-    entry.links = next;
+    entry.links = Array.isArray(links) ? withoutFetchedAt(links) : [];
     this._save();
     return true;
   }
@@ -1282,33 +1286,27 @@ export class SessionManager {
     return out;
   }
 
-  // Write checkStatus/headSha/dirty/unresolvedCount onto the matching session PR
-  // link in place. Always bumps the freshness timestamp on a match, but
-  // returns true only when checkStatus OR dirty actually changed (false if
-  // both unchanged or the session/link isn't found) — that return drives the
-  // poller's rebuild, so a stable PR mustn't trigger a graph broadcast.
-  // headSha/unresolvedCount are deliberately EXCLUDED from that comparison:
-  // they render nowhere in public/, so a poll-only change shouldn't force a
-  // graph rebuild — the
-  // unresolved-comment notifier reads the persisted value straight from the
-  // store on every sweep regardless of this return. Poll-only fields are
-  // appended after fetchedAt so existing positional-arg call sites aren't
-  // shifted.
+  // Write the poller's status onto the matching session PR link in place.
+  // Returns true only when checkStatus or dirty changed: that drives the
+  // poller's rebuild. Nothing is saved here; a persisted-field change is
+  // written by flushLinkStatus at the end of the pass.
   updateLinkStatus(sessionId, url, checkStatus, dirty, fetchedAt, unresolvedCount, headSha) {
     const entry = this.map.get(sessionId);
     if (!entry) return false;
     const link = (entry.links || []).find((l) => l.type === 'pr' && l.url === url);
     if (!link) return false;
-    const changed = link.checkStatus !== checkStatus || Boolean(link.dirty) !== Boolean(dirty);
-    link.checkStatus = checkStatus;
-    link.dirty = dirty;
-    link.checkStatusFetchedAt = fetchedAt;
-    link.unresolvedCount = unresolvedCount;
-    if (typeof headSha === 'string' && headSha) link.headSha = headSha;
-    this._save();
+    this._prFetchedAt.set(fetchedAtKey(sessionId, url), fetchedAt);
+    const { changed, persist } = applyPrLinkStatus(link, { checkStatus, dirty, unresolvedCount, headSha });
+    if (persist) this._linkStatusPending = true;
     return changed;
   }
 
+  flushLinkStatus() {
+    if (!this._linkStatusPending) return false;
+    this._save();
+    this._linkStatusPending = false;
+    return true;
+  }
 
   // Tear down the session's live tmux but KEEP its mapping entry, so the card
   // stays on the board as dormant and one-click Resume brings it back. Stamps
@@ -1864,11 +1862,15 @@ export class SessionManager {
   _load() {
     const raw = readJsonOrLoud(MAP_FILE, 'mappings.json');
     if (!raw) return; // missing/empty = first run; corrupt already logged + backed up
-    for (const [sid, v] of Object.entries(raw)) this.map.set(sid, v);
+    for (const [sid, v] of Object.entries(raw)) {
+      if (v && Array.isArray(v.links)) v.links = withoutFetchedAt(v.links);
+      this.map.set(sid, v);
+    }
   }
 
   _save() {
     writeJsonAtomic(MAP_FILE, Object.fromEntries(this.map));
+    this._linkStatusPending = false;
   }
 
   // Size each tmux window to the most recently active client so the browser
