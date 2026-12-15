@@ -2414,7 +2414,7 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   value cannot refuse a launch. These hooks serve different stages.
 
 - **`hooks['session.launchContext']`**, called with `{ sid, task, agent, grantPaths, runtime,
-  reason, parentId?, ext, host }`, returns `{ env?, secretEnv?, addDirs?, codexConfig?, claudeHooks?, refuse?, refuseIfSet? }` (or a Promise of it). `server/launch-context.js`
+  reason, parentId?, ext, host }`, returns `{ env?, secretEnv?, addDirs?, codexConfig?, claudeHooks?, refuse?, retryable?, refuseIfSet? }` (or a Promise of it). `server/launch-context.js`
   `collectLaunchContext` asks every ENABLED extension, merges `env` (later wins,
   collisions logged; names must be `UPPER_SNAKE`, and core's own variables are
   written after, so an extension can never override `AW_SESSION_ID`) and
@@ -2443,7 +2443,11 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   and `realpath` for Codex. Use it when choosing a stable per-session link versus its resolved
   task directory, including on resume and fork.
   A non-empty string `refuse` (1.47.0) fails the launch with that reason immediately,
-  without asking later hooks or caching a partial context.
+  without asking later hooks or caching a partial context. With `retryable: true`
+  (2.7.0) beside it, the thrown error carries `retryable: true`: say so only when nothing
+  was changed and the same launch may succeed shortly. Core's automated wakes (PR
+  notices, status notices and snooze wake-up notes) then try again with backoff of up to
+  30 seconds, for about 5 minutes, before surfacing the reason. Other refusals surface at once.
   `refuseIfSet` (1.51.0) lists `UPPER_SNAKE` variable names that the pane checks
   under `/bin/sh` after the user's shell has started (so tmux's global
   environment and shell startup files count), before the agent runs: if any is

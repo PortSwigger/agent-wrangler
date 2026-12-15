@@ -262,3 +262,75 @@ test('dormant Codex owner whose pasted nudge is held reports dormant-held', asyn
   d.paneDeferral = { deliverOrDefer: async () => 'deferred' };
   assert.equal(await deliverPrNudge(EV, entry, d), 'dormant-held');
 });
+
+const busyRefusal = () => Object.assign(new Error('Hive is still catching up'), { retryable: true });
+const noSleep = { delays: [1, 2, 4], sleep: async () => {} };
+
+test('a retryable wake refusal is retried, then the nudge rides the resume', async () => {
+  const dir = realDir();
+  const entry = { cwd: dir, agent: 'claude' };
+  const d = deps({ entries: { CARD1: entry } });
+  let refusals = 2;
+  const resume = d.sessionManager.resume;
+  d.sessionManager.resume = async (...args) => { if (refusals-- > 0) throw busyRefusal(); return resume(...args); };
+  d.retry = noSleep;
+  assert.equal(await deliverPrNudge(EV, entry, d), 'dormant');
+  assert.equal(d.resumed.length, 1);
+  assert.deepEqual(d.errors, []);
+});
+
+test('a wake still refused after every retry is surfaced once', async () => {
+  const dir = realDir();
+  const entry = { cwd: dir, agent: 'claude' };
+  const d = deps({ entries: { CARD1: entry } });
+  let attempts = 0;
+  d.sessionManager.resume = async () => { attempts += 1; throw busyRefusal(); };
+  d.retry = noSleep;
+  assert.equal(await deliverPrNudge(EV, entry, d), 'error');
+  assert.equal(attempts, 4);
+  assert.equal(d.errors.length, 1);
+  assert.match(d.errors[0].err.message, /catching up/);
+});
+
+test('a non-retryable wake failure is surfaced without a retry', async () => {
+  const dir = realDir();
+  const entry = { cwd: dir, agent: 'claude' };
+  const d = deps({ entries: { CARD1: entry }, resumeThrows: true });
+  const slept = [];
+  d.retry = { delays: [1, 2, 4], sleep: async (ms) => { slept.push(ms); } };
+  assert.equal(await deliverPrNudge(EV, entry, d), 'error');
+  assert.deepEqual(slept, []);
+  assert.equal(d.errors.length, 1);
+});
+
+test('a session archived during the backoff cancels the retry', async () => {
+  const dir = realDir();
+  const entries = { CARD1: { cwd: dir, agent: 'claude' } };
+  const d = deps({ entries });
+  let attempts = 0;
+  d.sessionManager.resume = async () => { attempts += 1; throw busyRefusal(); };
+  d.retry = { delays: [1, 2, 4], sleep: async () => { entries.CARD1 = { ...entries.CARD1, archivedAt: 1 }; } };
+  assert.equal(await deliverPrNudge(EV, entries.CARD1, d), 'skip');
+  assert.equal(attempts, 1);
+  assert.deepEqual(d.errors, []);
+});
+
+test('a session woken during the backoff gets the nudge in its pane, not a second wake', async () => {
+  const dir = realDir();
+  const entry = { cwd: dir, agent: 'claude' };
+  const live = {};
+  const d = deps({ entries: { CARD1: entry }, live });
+  let attempts = 0;
+  d.sessionManager.resume = async () => { attempts += 1; throw busyRefusal(); };
+  d.retry = { delays: [1, 2, 4], sleep: async () => { live.CARD1 = { tmux: 'cc_woken', socket: '/s' }; } };
+  assert.equal(await deliverPrNudge(EV, entry, d), 'live');
+  assert.equal(attempts, 1);
+  assert.deepEqual(d.sent, [{ name: 'cc_woken', text: 'nudge', socket: '/s' }]);
+});
+
+test('a live paste failure still rejects instead of reporting a failed wake', async () => {
+  const d = deps({ live: { CARD1: { tmux: 'cc_one', socket: '' } }, entries: { CARD1: { cwd: '/x' } } });
+  d.paneDeferral.deliverOrDefer = async () => { throw new Error('tmux gone'); };
+  await assert.rejects(deliverPrNudge(EV, { cwd: '/x' }, d), /tmux gone/);
+  assert.deepEqual(d.errors, []);
+});

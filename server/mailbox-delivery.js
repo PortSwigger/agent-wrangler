@@ -3,6 +3,7 @@ import { notePrompt } from './prompt-ledger.js';
 import { mcpSeenAt as defaultMcpSeenAt } from './mcp-activity.js';
 import crypto from 'node:crypto';
 import { wakeDir } from './wake-dir.js';
+import { retryRetryable } from './wake-retry.js';
 import { findClaudeSocket as defaultFindSocket, sendToClaudeSocket as defaultSendSocket } from './claude-socket.js';
 
 // Deliver mail to a live session. A dormant recipient keeps its mail unread
@@ -42,6 +43,10 @@ export async function deliverMailNotification(to, text, deps) {
 
 export async function deliverNotice(to, text, deps) {
   notePrompt(text, 'mail');
+  return retryRetryable(() => attemptNotice(to, text, deps), deps.retry);
+}
+
+async function attemptNotice(to, text, deps) {
   const entry = deps.sessionManager.entryFor(to);
   if (!entry || entry.archivedAt || entry.snooze) return { mode: 'skip' };
   const target = deps.tmuxFor(to);

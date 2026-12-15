@@ -261,3 +261,67 @@ test('wake: the claimed target wakes its descendants too; a lost claim does not'
   await wakeCommentedSnooze('S1', lost);
   assert.deepEqual(wokeLost, []);
 });
+
+const busyRefusal = () => Object.assign(new Error('Hive is still catching up'), { retryable: true });
+
+function retryingDeps({ refusals, onSleep = () => {} }) {
+  const d = deps({ tmuxFor: () => null });
+  const resume = d.sessionManager.resume;
+  let left = refusals;
+  d.attempts = 0;
+  d.sessionManager.resume = async (...a) => { d.attempts += 1; if (left-- > 0) throw busyRefusal(); return resume(...a); };
+  d.sessionManager.isResuming = () => false;
+  d.errors = [];
+  d.woken = 0;
+  let finish;
+  d.done = new Promise((r) => { finish = r; });
+  d.onWakeError = (sid, err) => { d.errors.push({ sid, err }); finish(); };
+  d.onRetryWoken = () => { d.woken += 1; finish(); };
+  d.retry = { delays: [1, 2, 4], sleep: async () => { onSleep(d); } };
+  return d;
+}
+
+test('wake (dormant): a retryable refusal retries in the background and delivers the note', async () => {
+  const d = retryingDeps({ refusals: 2 });
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  await d.done;
+  assert.equal(d.attempts, 3);
+  assert.equal(d.woken, 1);
+  assert.deepEqual(d.errors, []);
+  assert.equal(d.calls.resume.at(-1).opts.intent, 'the note');
+});
+
+test('wake (dormant): a refusal that outlasts every retry is surfaced once', async () => {
+  const d = retryingDeps({ refusals: 99 });
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  await d.done;
+  assert.equal(d.attempts, 4);
+  assert.equal(d.errors.length, 1);
+  assert.equal(d.woken, 0);
+});
+
+test('wake (dormant): a non-retryable failure is thrown without a retry', async () => {
+  const d = retryingDeps({ refusals: 0 });
+  d.sessionManager.resume = async () => { d.attempts += 1; throw new Error('transcript gone'); };
+  await assert.rejects(wakeCommentedSnooze('S1', d), /transcript gone/);
+  assert.equal(d.attempts, 1);
+});
+
+test('wake (dormant): a session snoozed again during the backoff cancels the retry', async () => {
+  const d = retryingDeps({ refusals: 99, onSleep: (dd) => { dd.entry.snooze = { until: NOW + 1000 }; } });
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  await Promise.race([d.done, new Promise((r) => setTimeout(r, 50))]);
+  assert.equal(d.attempts, 1);
+  assert.deepEqual(d.errors, []);
+  assert.equal(d.woken, 0);
+});
+
+test('wake (dormant): a session woken during the backoff gets the note pasted, not a second resume', async () => {
+  let live = null;
+  const d = retryingDeps({ refusals: 99, onSleep: () => { live = 'cc_woken'; } });
+  d.tmuxFor = () => live;
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  await d.done;
+  assert.equal(d.attempts, 1);
+  assert.deepEqual(d.calls.sendText, [{ name: 'cc_woken', text: 'the note', socket: 'sockA' }]);
+});
