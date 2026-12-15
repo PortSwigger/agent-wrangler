@@ -325,3 +325,26 @@ test('wake (dormant): a session woken during the backoff gets the note pasted, n
   assert.equal(d.attempts, 1);
   assert.deepEqual(d.calls.sendText, [{ name: 'cc_woken', text: 'the note', socket: 'sockA' }]);
 });
+
+test('wake (dormant): a session woken while the retry resolves its folder gets the note pasted, not a second resume', async () => {
+  let live = null;
+  let calls = 0;
+  const d = retryingDeps({ refusals: 99 });
+  d.tmuxFor = () => { calls += 1; if (calls === 2) queueMicrotask(() => { live = 'cc_manual'; }); return live; };
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  await d.done;
+  assert.equal(d.attempts, 1);
+  assert.deepEqual(d.calls.sendText, [{ name: 'cc_manual', text: 'the note', socket: 'sockA' }]);
+});
+
+for (const [agent, joining, pasted] of [['claude', false, false], ['codex', false, true], ['claude', true, true]]) {
+  test(`wake (dormant): a retried ${agent} resume (joining=${joining}) delivers the note exactly once`, async () => {
+    const d = retryingDeps({ refusals: 1 });
+    d.entry.agent = agent;
+    d.sessionManager.isResuming = () => joining;
+    assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+    await d.done;
+    assert.equal(d.woken, 1);
+    assert.deepEqual(d.calls.sendText, pasted ? [{ name: 'cc_new', text: 'the note', socket: 'sockA' }] : []);
+  });
+}

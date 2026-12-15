@@ -2,6 +2,7 @@ import { wakeDir } from './wake-dir.js';
 import { sendText as defaultSendText } from './tmux-scraper.js';
 import { descendantIdsOf } from './control/handlers/archive.js';
 import { retryRetryable } from './wake-retry.js';
+import { adapterFor } from './agents/index.js';
 
 // Automated snooze wake. A snooze that has ELAPSED (until <= now) AND carries a
 // non-empty comment auto-wakes: the note is delivered auto-submitted and the snooze
@@ -108,9 +109,14 @@ async function retryClaimedSnooze(sessionId, comment, deps) {
   const dir = await wakeDir(entry, sessionId);
   const fresh = sessionManager.entryFor(sessionId);
   if (!fresh || fresh.archivedAt || fresh.snooze) return 'skip';
-  const owned = !sessionManager.isResuming?.(sessionId);
+  const woken = tmuxFor(sessionId);
+  if (woken) {
+    await sendText(woken, comment, socketFor(sessionId));
+    return 'live';
+  }
+  const carried = !sessionManager.isResuming?.(sessionId) && adapterFor(fresh.agent).resumeCarriesIntent;
   const res = await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
-  if (!owned) {
+  if (!carried) {
     const tmux = res?.tmux ?? tmuxFor(sessionId);
     if (tmux) await sendText(tmux, comment, socketFor(sessionId));
   }
