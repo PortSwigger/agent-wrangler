@@ -120,7 +120,23 @@ update from and cannot be uninstalled.
 | **Jira** | The `jira` link type and its board chip: agents attach a Jira issue to a session or task with `set_links`, and the chip links to the issue. See [Board and sessions](board-and-sessions.md#organise-work-with-tasks). Off, stored Jira links are kept (and survive `set_links`) but draw no chip and no new ones can be set. | **Jira base URL**: what a bare issue key is appended to, e.g. `https://yourcompany.atlassian.net/browse/`. Empty uses `AW_JIRA_BASE_URL` if set; a bare key otherwise renders without a link. The old `jiraBaseUrl` config value, or `AW_JIRA_BASE_URL`, is copied into it at boot. |
 | **Sounds** | Browser audio cues when sessions finish or need attention. Focus mode silences other tasks. | Extension enablement controls playback. Audio-file uploads for each cue (up to 1 MB each), preview and reset to built-in tones are shared across browsers. |
 | **Themes** | The Cyberpunk, Dolphin, Pink, Pixel Cats and Wrangler themes in Settings › Appearance. On by default. Off, a browser that had one of them chosen shows Dark until it is back on. | One switch per theme, drawn as the theme picker's buttons: a highlighted theme is offered in the picker, and clicking it turns it off or on. Every theme is on until switched off. |
+| **Needs you** | The **Needs you** view: one item for each session blocked on you (a permission prompt, a sign-in, a trust dialog) and for each decision an agent raises with `request_human_input`. Answers go straight back to the session. Also the `needs-you` skill and three MCP tools; see [Agent tools](agent-tools.md#requests-for-the-human). On by default. | **Include API errors**, **Open requests per session** (default 5), **Keep resolved items** (days, default 7) and **Toast notifications**. |
 | **Adversarial PR review** | The `adversarial-pr-review` skill and its reviewer's `adversarial_review_process` tool. See [Reviews and pull requests](reviews-and-prs.md#ask-for-an-adversarial-pr-review). | **Review process**: what the reviewer checks and how. Empty uses the built-in process; anything written replaces it. |
+
+### Needs you, formerly installed separately
+
+Needs you used to be installed from its own repository. It keeps the same id, `needsyou`, so its on/off
+switch and settings carry over, and its requests stay in `~/.agent-wrangler/inbox.json`.
+
+The built-in one always wins. An installed copy is no longer loaded and has no row in the
+Extensions tab, and Agent Wrangler refuses to install it again. Each start logs where it is, until
+you delete it:
+
+```sh
+rm -rf ~/.agent-wrangler/extensions/.generations/needsyou ~/.agent-wrangler/extensions/needsyou
+```
+
+Deleting it doesn't touch your requests.
 
 ### Sound cues
 
@@ -1431,7 +1447,12 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   with one there (`codexPolicyAllowsAddDirs`). The picker was the `aw-codex-policy`
   extension before it was built in: an installed copy is quarantined at
   discovery and refused at install (`FOLDED_INTO_CORE`, `extensions/external.js`)
-  so its hooks never double up with core's. **`hideTool` is the one surface that shapes tools an
+  so its hooks never double up with core's. `needsyou` is folded in the same way,
+  but kept its id, so its installed copy shares an id with a builtin. The settings
+  panel keys every row by id, so a second row could be neither selected nor
+  uninstalled. `primeExtensions` therefore leaves any installed copy of a
+  builtin's id out of the list entirely, records it on `ext.shadowed`, and
+  `server/index.js` logs it at each boot while its directory exists. **`hideTool` is the one surface that shapes tools an
   extension does NOT own, and it is a VETO that fails OPEN** — `buildMcpServer`
   filters `activeTools()` per request through `deps.ext.hideTool`, a throwing
   filter hides nothing and is logged, because this is a UX narrowing over an

@@ -11,6 +11,7 @@ Managed Claude, Codex and agy sessions receive skills for Agent Wrangler: guidan
 | `advisor` | Consulting a stronger model before a difficult decision, when stuck, or before declaring substantial work complete. | “Ask an advisor to challenge this design before I commit to it.” |
 | `checklist` | Keeping a short, human-visible progress list on the session card. It is deliberately separate from the agent's private plan. | “Keep the Agent Wrangler checklist updated while you do this.” |
 | `links` | Attaching Jira issues and GitHub pull requests to a session or task so they appear on the board and drive PR automation. | “Attach PR 123 to this session.” |
+| `needs-you` | Asking the human for a decision or an action they must take, with `request_human_input`, and recovering or withdrawing those requests. Each request appears in the **Needs you** view and the answer goes straight back to the session. A session launched by another session asks its launcher instead. Ships as the built-in **Needs you** extension. | “If you need me to choose between the two designs, ask me through Needs you.” |
 | `mail` | Reading queued messages from peer sessions and deciding whether a reply or action is needed. | “Check your Agent Wrangler mailbox and act on anything relevant.” |
 | `session-activity` | Reconstructing what was worked on during a date or date range, including archived and suspended sessions. | “Summarise what I worked on yesterday from Agent Wrangler activity.” |
 | `session-hierarchy` | Distinguishing board nesting from launch lineage, and finding a session's parent, spawner, or task. Also linking you to another session: `[name](#session=<id>)` in chat selects it in place. | “Which session spawned you, and where are you nested?” |
@@ -60,7 +61,7 @@ Use these board-visible surfaces instead of burying coordination state in a tran
 ## Availability
 
 Extensions may add skills and tools while enabled. Disabling **Per-session checklist** in
-**Settings → Extensions** removes its four tools and the `checklist` skill after sessions resume. Disabling **Task memory** removes the `task-memory` skill and its `AW_TASK_MEMORY` variable from new launches.
+**Settings → Extensions** removes its four tools and the `checklist` skill after sessions resume. Disabling **Task memory** removes the `task-memory` skill and its `AW_TASK_MEMORY` variable from new launches. Disabling **Needs you** removes its three tools and the `needs-you` skill after sessions resume.
 
 ## Scheduling
 

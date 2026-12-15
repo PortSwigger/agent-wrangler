@@ -165,6 +165,7 @@ export function admitExternal(manifest, base) {
 // install refuses it; the row stays visible so it can be uninstalled.
 export const FOLDED_INTO_CORE = {
   'aw-codex-policy': 'Codex sandbox & approvals is built in now (Settings › Sessions and the dispatch dialog\'s Advanced options) — uninstall this extension',
+  needsyou: 'Needs you is built in now, so this installed copy is not loaded — delete its folder; your requests are kept',
 };
 
 export function foldedIntoCore(id) {

@@ -1,0 +1,175 @@
+{
+  "request_human_input": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "decision",
+          "approval",
+          "question",
+          "action"
+        ],
+        "description": "decision: choose between approaches; approval: OK an irreversible or outward-facing action; question: information only the human has; action: something only the human can do (e.g. click an OAuth consent)."
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "One line: the decision or action needed."
+      },
+      "body": {
+        "description": "Markdown: the context, the trade-offs and what you recommend.",
+        "type": "string",
+        "maxLength": 8000
+      },
+      "options": {
+        "description": "2-4 suggested choices where there is one. The human can always answer with text instead. Not with questions.",
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "A short lowercase slug (a-z, 0-9, -). Derived from the label when omitted.",
+              "type": "string",
+              "maxLength": 32
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "What the human clicks, e.g. \"Migrate behind a copy\". Put your recommended option first and end its label with (Recommended): the board highlights it and the human can answer with one click."
+            },
+            "description": {
+              "description": "One line on what this option means or costs.",
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          "required": [
+            "label"
+          ]
+        }
+      },
+      "questions": {
+        "description": "2-4 independent decisions answered one at a time in one card; the human may skip any. Not with top-level options or kind approval. title names the set and body gives the shared context.",
+        "minItems": 2,
+        "maxItems": 4,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+              "description": "A short lowercase slug (a-z, 0-9, -), unique in this request."
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The one decision this question asks."
+            },
+            "body": {
+              "description": "Markdown: context for this question only.",
+              "type": "string",
+              "maxLength": 4000
+            },
+            "options": {
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "A short lowercase slug (a-z, 0-9, -). Derived from the label when omitted.",
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "What the human clicks, e.g. \"Migrate behind a copy\". Put your recommended option first and end its label with (Recommended): the board highlights it and the human can answer with one click."
+                  },
+                  "description": {
+                    "description": "One line on what this option means or costs.",
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "label"
+                ]
+              },
+              "description": "2-6 choices for this question; exactly one label ends with (Recommended)."
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "options"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "allow_free_text": {
+        "description": "Deprecated compatibility parameter; ignored. Every request allows a standalone text answer or an optional note with a selected choice.",
+        "type": "boolean"
+      },
+      "blocking": {
+        "description": "Whether you are stopping until the answer arrives. Default true: end your turn after the call.",
+        "type": "boolean"
+      },
+      "urgency": {
+        "description": "high only when waiting is costly (e.g. something is broken or a deadline is close).",
+        "type": "string",
+        "enum": [
+          "normal",
+          "high"
+        ]
+      },
+      "dedupe_key": {
+        "description": "Your own stable key for this need. Asking again with it updates the open request in place.",
+        "type": "string",
+        "maxLength": 120
+      },
+      "expires_in_minutes": {
+        "description": "Close the request unanswered after this long.",
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 10080
+      }
+    },
+    "required": [
+      "kind",
+      "title"
+    ]
+  },
+  "withdraw_human_request": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The request id, as returned by request_human_input or list_my_human_requests."
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "One short sentence on why it no longer needs the human, for example \"User answered in chat\", \"Found the answer in the docs\" or \"No longer needed: the task was cancelled\"."
+      }
+    },
+    "required": [
+      "id",
+      "reason"
+    ]
+  },
+  "list_my_human_requests": {
+    "type": "object",
+    "properties": {}
+  }
+}

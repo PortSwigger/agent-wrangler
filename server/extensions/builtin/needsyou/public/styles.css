@@ -1,0 +1,268 @@
+/* "Needs you" (extension id needsyou). Every class is ibx-prefixed and every
+   colour is a board CSS variable, so Dark, Light and extension themes all
+   apply. Loaded with the client module and removed with it. */
+
+/* The view's slot element fills the board's .ext-view host, so each pane can
+   scroll on its own. */
+.ext-slot:has(> .ibx-root) { height: 100%; }
+
+.ibx-root {
+  container-type: inline-size;
+  display: grid; grid-template-columns: minmax(280px, 2fr) 3fr;
+  height: 100%; min-height: 0;
+  color: var(--fg); background: var(--bg);
+  outline: none;
+}
+.ibx-icon { width: 14px; height: 14px; flex: 0 0 auto; }
+/* "Let it ask you directly" in the card menu. Core shows an extension's hint as
+   muted 11px text, so the "✓" is redrawn as core's own check (Lucide, 15px, the
+   row's colour) to match the Auto-fix tick above it. The character stays for
+   screen readers; :has(.ibx-icon) picks out this row only. */
+.context-menu-item:has(.ibx-icon) .context-menu-hint {
+  display: inline-block; width: 15px; height: 15px;
+  font-size: 0; color: inherit; background-color: currentColor;
+  -webkit-mask: var(--ibx-check) center / contain no-repeat;
+  mask: var(--ibx-check) center / contain no-repeat;
+  --ibx-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+[hidden].ibx-empty, [hidden].ibx-count, [hidden].ibx-terminal, .ibx-pill[hidden] { display: none; }
+
+/* ── buttons ─────────────────────────────────────────────────────────────── */
+.ibx-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid var(--border-muted); background: var(--surface-2); color: var(--fg);
+  cursor: pointer;
+}
+.ibx-btn:hover:not(:disabled) { border-color: var(--accent); }
+.ibx-btn:disabled { opacity: 0.5; cursor: default; }
+.ibx-btn:focus-visible, .ibx-row:focus-visible, .ibx-option:focus-visible, .ibx-text:focus-visible, .ibx-pill:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.ibx-primary { background: var(--accent); color: var(--accent-fg, var(--bg)); border-color: var(--accent); }
+.ibx-danger { color: var(--red-fg, var(--fg)); background: var(--danger-bg, var(--surface-2)); border-color: var(--danger-border, var(--red)); }
+.ibx-link { border: 0; background: none; padding: 0; color: var(--link-fg, var(--accent)); text-decoration: underline; text-underline-offset: 2px; }
+.ibx-link:hover:not(:disabled) { border: 0; }
+
+/* ── list pane ───────────────────────────────────────────────────────────── */
+.ibx-list-pane {
+  display: flex; flex-direction: column; min-height: 0; overflow-y: auto;
+  border-right: 1px solid var(--border-muted);
+}
+.ibx-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 12px 14px; background: var(--bg); border-bottom: 1px solid var(--border-muted);
+}
+.ibx-heading { margin: 0; font-size: 15px; font-weight: 700; }
+.ibx-count { font-size: 12px; color: var(--fg-muted); }
+
+/* Open / Closed / All (0.1.4, C2): a segmented control at the head's end. */
+.ibx-filters {
+  display: inline-flex; margin-left: auto;
+  border: 1px solid var(--border-muted); border-radius: 6px; overflow: hidden;
+}
+.ibx-filter {
+  font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+  border: 0; border-left: 1px solid var(--border-muted); background: transparent; color: var(--fg-muted);
+}
+.ibx-filter:first-child { border-left: 0; }
+.ibx-filter:hover { color: var(--fg); }
+/* The pill's fill: --surface-2 alone barely shows, in Light especially. */
+.ibx-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--surface-2) 88%, var(--fg) 12%); color: var(--fg); font-weight: 600; }
+.ibx-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.ibx-presentation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex-basis: 100%; }
+.ibx-presentation label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--fg-muted); }
+.ibx-presentation select {
+  font: inherit; font-size: 12px; padding: 3px 5px; border-radius: 5px;
+  border: 1px solid var(--border-muted); background: var(--surface-2); color: var(--fg);
+}
+.ibx-presentation select:disabled { opacity: 0.5; }
+.ibx-presentation select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ibx-group-heading { margin: 8px 10px 4px; font-size: 12px; font-weight: 600; color: var(--fg-muted); overflow-wrap: anywhere; }
+.ibx-group-items { display: flex; flex-direction: column; gap: 2px; }
+
+.ibx-queue { display: flex; flex-direction: column; padding: 6px; gap: 2px; }
+.ibx-row {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid transparent; outline: none;
+  transition: opacity 0.25s ease, background 0.1s;
+}
+.ibx-row:hover { background: var(--surface); }
+.ibx-row.ibx-selected { background: var(--surface-2); border-color: var(--border-muted); }
+.ibx-row.ibx-leaving { opacity: 0; pointer-events: none; }
+.ibx-row-kind { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--fg-muted); min-width: 7.5em; }
+/* Only a real failure (a container or API error) is red; other status causes
+   ask for something and keep the default colour (F1). */
+.ibx-alarm .ibx-row-kind, .ibx-d-kind.ibx-alarm { color: var(--red-fg, var(--red)); }
+.ibx-row-main { display: flex; flex-direction: column; min-width: 0; }
+.ibx-row-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ibx-unread .ibx-row-title { font-weight: 600; }
+.ibx-row-meta { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ibx-row-side { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; }
+.ibx-dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+.ibx-unread .ibx-dot { background: var(--accent); }
+.ibx-tag:empty { display: none; }
+.ibx-tag { padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 16px; border: 1px solid var(--border-muted); }
+/* Tinted chips like core's error chips: the hue on a faint fill of itself, so
+   the text reads at 4.5:1 or more in Light and Dark (F3, F4). */
+.ibx-tag-failed { color: var(--red-fg, var(--fg)); background: var(--danger-bg, var(--surface-2)); border-color: var(--danger-border, var(--red)); }
+.ibx-tag-urgent { color: var(--warn-fg, var(--fg)); background: color-mix(in srgb, var(--warn, var(--fg)) 12%, transparent); border-color: color-mix(in srgb, var(--warn, var(--fg)) 45%, transparent); }
+
+.ibx-empty { margin: 0; padding: 32px 16px; text-align: center; color: var(--fg-muted); font-size: 13px; }
+
+/* A closed row is .ibx-row toned down. Under All, a rule marks where the
+   closed part starts. */
+.ibx-closed-row .ibx-row-title { color: var(--fg-muted); }
+.ibx-closed-row.ibx-selected .ibx-row-title { color: var(--fg); }
+.ibx-closed-reason { white-space: nowrap; }
+.ibx-closed-reason:empty { display: none; }
+.ibx-recommended .ibx-row:not(.ibx-closed-row) + .ibx-closed-row { margin-top: 9px; }
+.ibx-recommended .ibx-row:not(.ibx-closed-row) + .ibx-closed-row::before {
+  content: ""; position: absolute; left: 4px; right: 4px; top: -6px;
+  border-top: 1px solid var(--border-muted);
+}
+.ibx-closed-row { position: relative; }
+
+/* ── detail pane ─────────────────────────────────────────────────────────── */
+.ibx-detail-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow-y: auto; }
+.ibx-back { display: none; align-self: flex-start; margin: 10px 14px 0; }
+.ibx-detail { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+.ibx-d-placeholder { margin: 32px 0; color: var(--fg-muted); font-size: 13px; text-align: center; }
+.ibx-d-head { display: flex; flex-direction: column; gap: 6px; }
+.ibx-d-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The X (C1): top-right of the detail, two panes only. */
+.ibx-close {
+  margin: -4px -6px 0 auto; padding: 4px; border: 0; background: none; color: var(--fg-muted);
+}
+.ibx-close:hover:not(:disabled) { border: 0; color: var(--fg); background: var(--surface-2); }
+.ibx-close .ibx-icon { width: 16px; height: 16px; }
+.ibx-d-kind { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
+.ibx-d-title { margin: 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.ibx-d-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--fg-muted); }
+.ibx-d-spawned, .ibx-d-working { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-d-guidance { margin: 0; font-size: 13px; line-height: var(--prose-leading, 1.55); }
+.ibx-from-terminal { display: flex; flex-direction: column; gap: 6px; }
+.ibx-from-terminal-head { margin: 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
+.ibx-terminal-text { font-family: var(--font-mono, monospace); font-size: 12px; }
+/* pre-wrap on the paragraph, not the box: the rendered markdown has a newline
+   after </p>, which a pre-wrap box would show as a blank line. */
+.ibx-terminal-text :is(p, pre) { margin: 0; white-space: pre-wrap; }
+.ibx-body { font-size: 13px; line-height: var(--prose-leading, 1.55); overflow-wrap: anywhere; padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border-muted); }
+.ibx-body > :first-child { margin-top: 0; }
+.ibx-body > :last-child { margin-bottom: 0; }
+/* The answer column: options, the box, then the buttons, 12px apart (F6). */
+.ibx-d-answer, .ibx-d-status, .ibx-d-answered { display: flex; flex-direction: column; gap: 12px; }
+
+.ibx-options { display: flex; flex-direction: column; gap: 6px; }
+.ibx-option {
+  display: flex; align-items: flex-start; gap: 10px; text-align: left;
+  font: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border-muted); background: var(--surface); color: var(--fg);
+}
+.ibx-option:hover:not(:disabled) { border-color: var(--accent); }
+.ibx-option.ibx-chosen { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.ibx-option:disabled { opacity: 0.6; cursor: default; }
+.ibx-option-num { flex: 0 0 auto; min-width: 1.6em; text-align: center; font-size: 11px; font-family: var(--font-mono, monospace); padding: 1px 4px; border-radius: 4px; background: var(--surface-2); color: var(--fg-muted); }
+.ibx-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ibx-option-label { font-size: 13px; overflow-wrap: anywhere; }
+.ibx-option-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ibx-option-recommended { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-muted)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.ibx-tag-recommended { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ibx-option-sending { margin-left: auto; flex: 0 0 auto; font-size: 11px; color: var(--fg-muted); }
+.ibx-option-desc { font-size: 12px; color: var(--fg-muted); overflow-wrap: anywhere; }
+.ibx-field { display: flex; flex-direction: column; gap: 4px; }
+.ibx-text-label { font-size: 12px; color: var(--fg-muted); }
+.ibx-text {
+  box-sizing: border-box; width: 100%;
+  font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px; resize: vertical;
+  border: 1px solid var(--border-muted); background: var(--field-bg, var(--surface)); color: var(--fg);
+}
+.ibx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ibx-hint { font-size: 11px; color: var(--fg-muted); }
+.ibx-dismiss { margin-left: auto; }
+.ibx-dismiss.ibx-lead { margin-left: 0; }
+.ibx-confirm { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ibx-confirm-text { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-answer-choice, .ibx-answer-note { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.ibx-delivery { margin: 0; font-size: 12px; color: var(--fg-muted); }
+
+/* A request with questions: one step at a time, then a review (Hive's card). */
+.ibx-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ibx-progress-text { font-size: 12px; color: var(--fg-muted); }
+.ibx-dots { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.ibx-step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-muted); }
+.ibx-step-dot.ibx-dot-answered { background: color-mix(in srgb, var(--accent) 55%, var(--border-muted)); }
+.ibx-step-dot.ibx-dot-skipped { background: transparent; box-shadow: inset 0 0 0 1px var(--fg-muted); }
+.ibx-step-dot.ibx-dot-current { background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.ibx-step-dot.ibx-dot-review { border-radius: 2px; }
+.ibx-step { display: flex; flex-direction: column; gap: 10px; }
+.ibx-q-title { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ibx-q-title:focus { outline: none; }
+.ibx-q-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.ibx-skipped { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-summary { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.ibx-summary-item { font-size: 13px; }
+.ibx-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.ibx-summary-title { font-weight: 600; overflow-wrap: anywhere; }
+.ibx-summary-change { font-size: 12px; }
+.ibx-summary-line { margin: 2px 0 0; overflow-wrap: anywhere; }
+.ibx-summary-skipped { color: var(--fg-muted); }
+
+/* Read-only view of a resolved item (F15). */
+.ibx-d-readonly { display: flex; flex-direction: column; gap: 12px; }
+.ibx-ro-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ibx-ro-option {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-muted); background: var(--surface); color: var(--fg-muted);
+}
+.ibx-ro-option.ibx-chosen { color: var(--fg); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.ibx-ro-chosen { flex: 0 0 auto; font-size: 11px; font-weight: 600; color: var(--fg); }
+.ibx-d-closed { margin: 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-d-closed-reason { color: var(--fg); }
+.ibx-d-notice { margin: 4px 0 0; font-size: 12px; color: var(--fg-muted); }
+.ibx-changed { margin: 0 0 8px; font-size: 12px; color: var(--warn-fg, var(--warn)); }
+.ibx-delivery-failed { color: var(--red-fg, var(--red)); }
+.ibx-terminal { flex: 1 1 auto; min-height: 360px; margin: 0 20px 16px; border: 1px solid var(--border-muted); border-radius: 8px; overflow: hidden; }
+
+/* ── card pill ───────────────────────────────────────────────────────────── */
+/* The card pill composes on core's .card-tag (size, padding, colour, 10px icon)
+   instead of copying it. Like core's .subagent-pill and the checklist pill (a
+   chip that is a button), the fill is nudged toward --fg, since --surface-2
+   barely shows on a card in dark mode. */
+.card-tag.ibx-pill {
+  font-family: inherit; cursor: pointer;
+  background: color-mix(in srgb, var(--surface-2) 88%, var(--fg) 12%);
+}
+.card-tag.ibx-pill:hover { color: var(--fg); }
+/* An urgent open request on the card: the board's warning hue (F4). */
+.card-tag.ibx-pill.ibx-pill-urgent {
+  color: var(--warn-fg, var(--fg));
+  background: color-mix(in srgb, var(--warn, var(--fg)) 18%, var(--surface-2));
+}
+.card-tag.ibx-pill.ibx-pill-urgent:hover { color: var(--warn-fg, var(--fg)); }
+
+/* ── narrow: list, then detail with Back ─────────────────────────────────── */
+@container (max-width: 899px) {
+  .ibx-list-pane, .ibx-detail-pane { grid-column: 1 / -1; grid-row: 1; border-right: 0; }
+  .ibx-detail-pane { display: none; }
+  .ibx-root.ibx-detail-open .ibx-list-pane { display: none; }
+  .ibx-root.ibx-detail-open .ibx-detail-pane { display: flex; }
+  .ibx-back { display: inline-flex; }
+  .ibx-close { display: none; }
+  /* No room for how it closed: the row keeps "closed 5m ago", the detail says how. */
+  .ibx-closed-reason { display: none; }
+  .ibx-row-kind-label { display: none; }
+  .ibx-row-kind { min-width: 0; }
+  /* A tag and the age stack, so a tagged row keeps room for its title. */
+  .ibx-row-side { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .ibx-detail { padding: 12px 14px; }
+  .ibx-terminal { margin: 0 14px 12px; }
+}
+.ibx-root { grid-template-rows: minmax(0, 1fr); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ibx-row { transition: none; }
+}
