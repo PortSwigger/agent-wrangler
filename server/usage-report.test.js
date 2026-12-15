@@ -6,6 +6,7 @@ import path from 'node:path';
 import { scanAllDaily, rollup, buildUsage, snapRange, windowBetween, MAX_BUCKETS, _resetUsageFileCache, _usageFileCacheStats } from './usage-report.js';
 import { costUsd, costUsdByType } from './pricing.js';
 import { analyze } from './transcript-reader.js';
+import { analyzeCodex } from './agents/codex-rollout.js';
 
 const NOW = Date.parse('2026-07-16T00:00:00.000Z');
 
@@ -406,6 +407,48 @@ test('includes native Codex sub-agent spend in the parent bucket and breakout', 
   assert.equal(day.total.tokens.input, 1500);
   assert.ok(r.totals.subAgentUsd > 0);
   assert.equal(day.total.usd, day.total.estimatedUsd);
+});
+
+test('Usage & spend recalculates cached Codex spend from $0.40 to the card’s $1.00 and reuses it', async (t) => {
+  _resetUsageFileCache();
+  t.after(_resetUsageFileCache);
+  const d = makeDirs();
+  const id = '14141414-1414-1414-1414-141414141414';
+  const file = path.join(d.codexSessionsDir, `rollout-2026-07-11T10-00-00-${id}.jsonl`);
+  const model = 'gpt-6-sol';
+  const initial = { input_tokens: 200_000, cached_input_tokens: 0, output_tokens: 0 };
+  const compact = { response_id: 'compact', model, usage: { input_tokens: 300_000, cached_input_tokens: 200_000, output_tokens: 1000 } };
+  const final = { response_id: 'final', model, usage: { input_tokens: 50_000, cached_input_tokens: 0, output_tokens: 500 } };
+  fs.writeFileSync(file, [
+    { type: 'session_meta', payload: { id } },
+    { type: 'turn_context', payload: { model } },
+    { type: 'token_usage_record', payload: { response_id: 'initial', usage: initial } },
+    { type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: initial, last_token_usage: initial } } },
+    { type: 'token_usage_record', payload: compact },
+    { type: 'compacted', payload: { compaction_response_id: 'compact', latest_token_usage_record: compact } },
+    { type: 'token_usage_record', payload: final },
+  ].map(JSON.stringify).join('\n') + '\n');
+  writeStores(d.dataDir, { entries: { cx: { agent: 'codex', liveSessionId: id, createdAt: '2026-07-11T10:00:00Z' } } });
+  const stat = fs.statSync(file);
+  fs.writeFileSync(path.join(d.dataDir, 'usage-scan-cache.json'), JSON.stringify({
+    version: 3, claude: {}, codex: { [file]: {
+      signature: `${id}:${file}:${stat.size}:${stat.mtimeMs}|v2`,
+      result: { model, usd: 0.40, subAgentUsd: 0, costByType: { input: 0.40 }, tokens: { input: 200_000 } },
+    } },
+  }));
+
+  const card = await analyzeCodex(id, { sessionsDir: d.codexSessionsDir });
+  // $0.40 for the first call, $0.495 for compaction and $0.105 for the final response.
+  assert.equal(card.usd, 1);
+  for (const expected of [{ misses: 1, hits: 0 }, { misses: 1, hits: 1 }]) {
+    const report = await buildUsage({ ...d, granularity: 'day', now: NOW });
+    assert.deepEqual(_usageFileCacheStats(), expected);
+    assert.equal(report.totals.usd, card.usd);
+    assert.deepEqual(report.totals.tokens, card.tokens);
+    const [day] = activeBuckets(report);
+    assert.equal(day.byModel[model].estimatedUsd, card.usd);
+    for (const [key, usd] of Object.entries(card.costByType)) assert.equal(day.byType[key].usd, usd);
+  }
 });
 
 test('rescans a split Codex session cached with the old latest-file signature', async () => {

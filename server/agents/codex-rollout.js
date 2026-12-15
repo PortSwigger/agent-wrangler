@@ -359,19 +359,86 @@ function responseItemUserText(entry, p) {
   return text && !isSyntheticCodexMessage(text) ? text : null;
 }
 
-// Codex EventMsg payloads are a tagged union under `payload.type`. We read:
-//  - turn_context → the model id for pricing
-//  - token_count → usage accounting (nested under info.total_token_usage)
-//  - token_usage_record → a DIFFERENT top-level shape (both appear in the same
-//    real rollout) whose `usage` is this ONE call's actual size, not a running
-//    total — see codexContextPercent below, which is the one consumer.
-//  - user_message → first one becomes the summary (legacy shape; see above)
+function validUsage(usage) {
+  return usage && USAGE_KEYS.every((key) => Number.isFinite(usage[key]) && usage[key] >= 0);
+}
+
+function sameUsage(a, b) {
+  return USAGE_KEYS.every((key) => a[key] === b[key]);
+}
+
+function charge(state, model, usage, last = usage) {
+  const bucket = (state.byModel[model ?? ''] ||= { usage: blankUsage(), long: null });
+  for (const key of USAGE_KEYS) bucket.usage[key] += usage[key];
+  if (last.input_tokens > LONG_CONTEXT_TOKENS) {
+    const long = (bucket.long ||= blankUsage());
+    for (const key of USAGE_KEYS) long[key] += Math.min(last[key], usage[key]);
+  }
+}
+
+// A response can appear on its own, in a compaction and again on resume.
+// Only its own thread pays for it. The session id can be shared by a parent
+// and its sub-agents, and a continuation can have a new thread id.
+function recordResponse(state, record) {
+  const { response_id: id, thread_id: thread, usage, model } = record;
+  if (typeof id !== 'string' || !id.trim() || state.responses.seen.has(id)) return;
+  if (thread && state.threadId && thread !== state.threadId) return;
+  if (!thread && record.session_id && state.sessionId && record.session_id !== state.sessionId) return;
+  if (!validUsage(usage) || usage.cached_input_tokens > usage.input_tokens) return;
+  state.responses.seen.add(id);
+  charge(state, typeof model === 'string' && model ? model : state.model, usage);
+  state.responses.pending.push(usage);
+}
+
+// Match whole requests across all three counters. A single update may
+// cover several records, or arrive late for an earlier response.
+function consumeRecorded(pending, usage) {
+  const sum = blankUsage();
+  for (let i = pending.length - 1; i >= 0; i--) {
+    for (const key of USAGE_KEYS) sum[key] += pending[i][key];
+    if (sameUsage(sum, usage)) {
+      pending.length = i;
+      return true;
+    }
+    if (USAGE_KEYS.some((key) => sum[key] > usage[key])) break;
+  }
+  const index = pending.findLastIndex((record) => sameUsage(record, usage));
+  if (index < 0) return false;
+  pending.splice(index, 1);
+  return true;
+}
+
+// Counters normally follow a response, but can skip compactions or stop
+// before the final update. Price records immediately and charge only the
+// unexplained part of a counter increase. Never advance the raw counter
+// baseline for a record: the counter might never catch up.
+function chargeCounter(state, delta, last) {
+  const { pending } = state.responses;
+  if (pending.length && consumeRecorded(pending, delta)) return;
+  if (!pending.length || !last || !USAGE_KEYS.every((key) => last[key] <= delta[key])) {
+    charge(state, state.model, delta, last);
+    return;
+  }
+  // The last call and the rest of a batch can independently have records.
+  // Keep any counter-only history at the original rate for that segment.
+  const rest = blankUsage();
+  for (const key of USAGE_KEYS) rest[key] = delta[key] - last[key];
+  if (!consumeRecorded(pending, last)) charge(state, state.model, last);
+  if (USAGE_KEYS.some((key) => rest[key]) && !consumeRecorded(pending, rest)) {
+    charge(state, state.model, rest, blankUsage());
+  }
+}
+
 function scanLine(line, state) {
   if (!line.trim()) return;
   let entry;
   try { entry = JSON.parse(line); } catch { return; }
   const p = entry.payload || entry;
   const kind = p.type || entry.type;
+  if (kind === 'session_meta') {
+    state.threadId = p.id || p.session_id;
+    state.sessionId = p.session_id || p.id;
+  }
   if (kind === 'turn_context' && typeof p.model === 'string') {
     state.model = p.model;
     state.firstModel ||= p.model;
@@ -381,17 +448,25 @@ function scanLine(line, state) {
     state.currentModel = state.pendingModel;
   }
   if (entry.type === 'response_item' && (p.role === 'assistant' || p.type === 'reasoning' || (typeof p.type === 'string' && p.type.endsWith('_call')))) state.sawModelResponse = true;
-  // Attribute each request to the model active when its token_count arrived.
+  if (kind === 'token_usage_record' && p.usage) {
+    state.lastCallUsage = p.usage; // Context uses only the latest standalone call.
+    recordResponse(state, p);
+  }
+  // A restored window also carries an earlier response. Only a matching
+  // compaction_response_id identifies a new compaction request.
+  if (kind === 'compacted' && p.compaction_response_id
+      && p.compaction_response_id === p.latest_token_usage_record?.response_id) {
+    recordResponse(state, p.latest_token_usage_record);
+  }
   if (kind === 'token_count' && p.info && p.info.total_token_usage) {
     const last = p.info.last_token_usage;
     const usage = p.info.total_token_usage;
     const baseline = state.usage || state.priorUsage;
-    const validLast = last && USAGE_KEYS.every((key) => Number.isFinite(last[key]) && last[key] >= 0);
+    const validLast = validUsage(last);
     const firstResumedCall = state.needsResumeBaseline && state.sawModelResponse
       && validLast && USAGE_KEYS.some((key) => last[key] > 0);
     const changed = !baseline || USAGE_KEYS.some((key) => usage[key] !== baseline[key]) || firstResumedCall;
     if (changed) {
-      const bucket = (state.byModel[state.model ?? ''] ||= { usage: blankUsage(), long: null });
       const delta = blankUsage();
       const firstContinuationCall = state.needsResumeBaseline;
       for (const key of USAGE_KEYS) {
@@ -401,24 +476,16 @@ function scanLine(line, state) {
           delta[key] = Math.max(0, (usage[key] || 0) - state.peak[key]);
           state.peak[key] += delta[key];
         }
-        bucket.usage[key] += delta[key];
       }
       if (firstContinuationCall) {
         for (const key of USAGE_KEYS) state.peak[key] = usage[key] || 0;
         state.needsResumeBaseline = false;
       }
-      if ((validLast ? last.input_tokens : delta.input_tokens) > LONG_CONTEXT_TOKENS) {
-        const long = (bucket.long ||= blankUsage());
-        for (const key of USAGE_KEYS) long[key] += Math.min(validLast ? last[key] : delta[key], delta[key]);
-      }
+      chargeCounter(state, delta, validLast ? last : undefined);
     }
     state.usage = usage;
     state.sawModelResponse = false;
   }
-  // A DIFFERENT top-level shape from `token_count` above (both appear in the same
-  // real rollout) whose `usage` is this ONE call's actual size, not a running
-  // total — see codexContextWindow/analyzeRollout below, the one consumer.
-  if (kind === 'token_usage_record' && p.usage) state.lastCallUsage = p.usage;
   if (kind === 'task_started' && typeof entry.timestamp === 'string') {
     const timestamp = Date.parse(entry.timestamp) || null;
     if (state.startedAt == null) state.startedAt = timestamp;
@@ -534,8 +601,12 @@ export function codexContextWindow(modelSlug, cachePath = MODELS_CACHE_PATH) {
   return liveCodexContextWindow(modelSlug) ?? loadCodexModelsCache(cachePath)?.get(modelSlug) ?? null;
 }
 
-async function analyzeRollout(file, meta = null, modelsCachePath = MODELS_CACHE_PATH, priorUsage = null, priorModel = null) {
-  const state = { usage: null, priorUsage, needsResumeBaseline: Boolean(priorUsage), peak: blankUsage(), byModel: {}, model: priorModel, firstModel: priorModel, currentModel: null, pendingModel: null, summary: null, startedAt: meta?.startedAt || null, endedAt: null, lastTaskStartedAt: null, lastCallUsage: null };
+async function analyzeRollout(file, meta, modelsCachePath, priorUsage, priorModel, responses) {
+  const state = {
+    responses, usage: null, priorUsage, needsResumeBaseline: Boolean(priorUsage), peak: blankUsage(), byModel: {},
+    model: priorModel, firstModel: priorModel, currentModel: null, pendingModel: null,
+    summary: null, startedAt: meta?.startedAt || null, endedAt: null, lastTaskStartedAt: null, lastCallUsage: null,
+  };
   let lastActivity = null;
   try {
     const st = await fsp.stat(file);
@@ -583,10 +654,11 @@ async function analyzeRolloutChain(files, meta, modelsCachePath) {
   const totals = {};
   let first = null;
   let latest = null;
+  const responses = { seen: new Set(), pending: [] };
   let previousUsage = null;
   let previousModel = null;
   for (const [index, file] of files.entries()) {
-    const part = await analyzeRollout(file, index === files.length - 1 ? meta : null, modelsCachePath, previousUsage, previousModel);
+    const part = await analyzeRollout(file, index === files.length - 1 ? meta : null, modelsCachePath, previousUsage, previousModel, responses);
     if (!part) continue;
     mergeTotals(totals, part.totals);
     if (!first) first = part;
