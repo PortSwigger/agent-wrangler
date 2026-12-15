@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TaskStore, ADHOC } from './task-store.js';
+import { batchLinkStatusWrites } from './pr-link-status.js';
 
 function tmpFile() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-tasks-')), 'tasks.json');
@@ -335,7 +336,7 @@ test('updateLinkStatus is a no-op for an unknown task or url', () => {
   assert.equal(store.updateLinkStatus(t.id, 'https://github.com/a/b/pull/999', 'passing', false, 'x'), false);
 });
 
-test('updateLinkStatus returns false when checkStatus AND dirty are unchanged (but still refreshes the timestamp)', () => {
+test('updateLinkStatus returns false when checkStatus AND dirty are unchanged (but still refreshes the in-memory fetch time)', () => {
   const store = new TaskStore(tmpFile());
   const t = store.createTask({ name: 'Login' });
   store.setLinks(t.id, [{ type: 'pr', url: 'https://github.com/a/b/pull/1', repo: 'a/b', number: 1 }]);
@@ -365,6 +366,129 @@ test('updateLinkStatus writes unresolvedCount but excludes it from the changed c
   assert.equal(store.getLinks(t.id).find((l) => l.type === 'pr').unresolvedCount, 5);
   // a genuine checkStatus change alongside a stable unresolvedCount still reports changed
   assert.equal(store.updateLinkStatus(t.id, 'https://github.com/a/b/pull/1', 'failing', false, 'z', 5), true);
+});
+
+const PR = 'https://github.com/a/b/pull/1';
+
+function countingStore(file = tmpFile()) {
+  const store = new TaskStore(file);
+  const t = store.createTask({ name: 'Login' });
+  store.setLinks(t.id, [{ type: 'pr', url: PR, repo: 'a/b', number: 1 }]);
+  store.updateLinkStatus(t.id, PR, 'passing', false, '2026-06-16T00:00:00Z', 0, 'aaa111');
+  store.flushLinkStatus();
+  let writes = 0;
+  const save = store._save.bind(store);
+  store._save = () => { writes += 1; save(); };
+  return { store, t, file, writes: () => writes };
+}
+
+test('a poll pass with no status change writes nothing', () => {
+  const { store, t, file, writes } = countingStore();
+  const before = fs.readFileSync(file, 'utf8');
+  for (const at of ['01', '02', '03']) store.updateLinkStatus(t.id, PR, 'passing', false, `2026-06-16T${at}:00:00Z`, 0, 'aaa111');
+  assert.equal(store.flushLinkStatus(), false);
+  assert.equal(writes(), 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(store.getLinks(t.id)[0].checkStatusFetchedAt, '2026-06-16T03:00:00Z');
+});
+
+test('a poll pass with changes writes once, for each persisted field', () => {
+  for (const [checkStatus, dirty, unresolved, sha] of [
+    ['failing', false, 0, 'aaa111'],
+    ['passing', true, 0, 'aaa111'],
+    ['passing', false, 2, 'aaa111'],
+    ['passing', false, 0, 'bbb222'],
+  ]) {
+    const { store, t, file, writes } = countingStore();
+    store.updateLinkStatus(t.id, PR, checkStatus, dirty, '2026-06-16T01:00:00Z', unresolved, sha);
+    store.updateLinkStatus(t.id, PR, checkStatus, dirty, '2026-06-16T02:00:00Z', unresolved, sha);
+    assert.equal(store.flushLinkStatus(), true);
+    assert.equal(store.flushLinkStatus(), false);
+    assert.equal(writes(), 1);
+    const link = JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].links[0];
+    assert.deepEqual([link.checkStatus, link.dirty, link.unresolvedCount, link.headSha], [checkStatus, dirty, unresolved, sha]);
+  }
+});
+
+test('any save during a pass covers pending status, so the flush does not write again', () => {
+  const { store, t, writes } = countingStore();
+  store.updateLinkStatus(t.id, PR, 'failing', false, '2026-06-16T01:00:00Z', 0, 'aaa111');
+  store.setLinks(t.id, store.getLinks(t.id));
+  assert.equal(store.flushLinkStatus(), false);
+  assert.equal(writes(), 1);
+});
+
+test('the fetch time is never persisted and is absent after a restart', () => {
+  const { store, t, file } = countingStore();
+  store.setLinks(t.id, store.getLinks(t.id));
+  assert.equal(store.getLinks(t.id)[0].checkStatusFetchedAt, '2026-06-16T00:00:00Z');
+  assert.equal('checkStatusFetchedAt' in JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].links[0], false);
+
+  const reloaded = new TaskStore(file);
+  const link = reloaded.getLinks(t.id)[0];
+  assert.equal(link.checkStatusFetchedAt, undefined);
+  assert.deepEqual([link.checkStatus, link.dirty, link.unresolvedCount, link.headSha], ['passing', false, 0, 'aaa111']);
+  assert.equal(reloaded.updateLinkStatus(t.id, PR, 'passing', false, '2026-06-16T05:00:00Z', 0, 'aaa111'), false);
+  assert.equal(reloaded.flushLinkStatus(), false);
+  assert.equal(reloaded.getLinks(t.id)[0].checkStatusFetchedAt, '2026-06-16T05:00:00Z');
+});
+
+function sweepStore() {
+  const file = tmpFile();
+  const store = new TaskStore(file);
+  const t = store.createTask({ name: 'Login' });
+  const urls = [1, 2, 3].map((n) => `https://github.com/a/b/pull/${n}`);
+  store.setLinks(t.id, urls.map((url, i) => ({ type: 'pr', url, repo: 'a/b', number: i + 1, checkStatus: 'pending' })));
+  let writes = 0;
+  const save = store._save.bind(store);
+  store._save = () => { writes += 1; save(); };
+  return { store, t, file, urls, writes: () => writes };
+}
+
+test('a poll pass mixing merged-link removals and a status change writes once', async () => {
+  const { store, t, file, urls, writes } = sweepStore();
+  await batchLinkStatusWrites([store], async () => {
+    assert.equal(store.removePolledPrLink(t.id, urls[0]), true);
+    assert.equal(store.removePolledPrLink(t.id, urls[1]), true);
+    assert.equal(store.removePolledPrLink(t.id, urls[1]), false);
+    store.updateLinkStatus(t.id, urls[2], 'passing', false, 'now', 0, 'aaa111');
+    assert.equal(writes(), 0);
+  });
+  assert.equal(writes(), 1);
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].links;
+  assert.deepEqual(stored.map((l) => [l.url, l.checkStatus]), [[urls[2], 'passing']]);
+});
+
+test('a poll pass that throws still writes its pending changes once', async () => {
+  const { store, t, file, urls, writes } = sweepStore();
+  await assert.rejects(batchLinkStatusWrites([store], async () => {
+    store.removePolledPrLink(t.id, urls[0]);
+    store.updateLinkStatus(t.id, urls[1], 'failing', false, 'now', 0, 'aaa111');
+    throw new Error('gh failed');
+  }), /gh failed/);
+  assert.equal(writes(), 1);
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].links;
+  assert.deepEqual(stored.map((l) => l.checkStatus), ['failing', 'pending']);
+});
+
+test('a poll pass with nothing to change writes nothing', async () => {
+  const { store, t, urls, writes } = sweepStore();
+  store.updateLinkStatus(t.id, urls[0], 'pending', false, 'a', 0, 'aaa111');
+  store.flushLinkStatus();
+  const before = writes();
+  await batchLinkStatusWrites([store], async () => {
+    store.updateLinkStatus(t.id, urls[0], 'pending', false, 'b', 0, 'aaa111');
+    store.removePolledPrLink(t.id, 'https://github.com/a/b/pull/99');
+  });
+  assert.equal(writes(), before);
+});
+
+test('a fetch time left on disk by an older version is dropped on load', () => {
+  const file = tmpFile();
+  fs.writeFileSync(file, JSON.stringify({ tasks: [{ id: 't1', name: 'Login', links: [{ type: 'pr', url: PR, checkStatus: 'passing', checkStatusFetchedAt: 'old' }] }] }));
+  const store = new TaskStore(file);
+  assert.equal(store.getLinks('t1')[0].checkStatusFetchedAt, undefined);
+  assert.equal(store.getLinks('t1')[0].checkStatus, 'passing');
 });
 
 test('deleteTask removes the task, its order slot, its session order and unassigns its sessions', () => {
