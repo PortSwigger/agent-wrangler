@@ -633,8 +633,8 @@ async function claudeDailyCached(file, since = 0) {
 }
 
 // Bump when analyzeCodex's figures change for an unchanged rollout, so cached
-// results are recomputed rather than served stale (2: priced per model segment).
-const CODEX_ANALYSIS_VERSION = 2;
+// results are recomputed rather than served stale (3: reconcile individual responses).
+const CODEX_ANALYSIS_VERSION = 3;
 
 async function codexFamilySignature(sessionId, family, codexSessionsDir, findRolloutChain) {
   const ids = [sessionId];

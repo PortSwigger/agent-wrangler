@@ -290,11 +290,8 @@ export const codex = {
   // classify(). readLive only resolves the live rollout id for enrichment.
   readLive() { return null; },
 
-  // No `since` bound (the fork double-count fix Claude gets): a Codex rollout carries
-  // no per-turn usage to filter — analyzeCodex reads the CUMULATIVE
-  // total_token_usage off the last token_count event — so bounding a `codex fork` by
-  // time is impossible without also knowing the parent's cumulative total at the fork
-  // instant. Codex cost is already an explicit estimate (shown with `~`).
+  // A time bound alone can't split a fork's inherited cumulative counter.
+  // Individual response records may cover only part of a rollout.
   analyze(liveSid) { return analyzeCodex(liveSid); },
   listResumable(excludeIds, opts) { return listResumableCodex(excludeIds, opts); },
   activityInRange(liveSid, startMs, endMs, dir) { return activityInRangeCodex(liveSid, startMs, endMs, dir); },
