@@ -1,5 +1,5 @@
 import { removeWorktree, deleteBranch, repoRootForWorktree, branchExists } from '../../worktree.js';
-import { removeWorktreeContainers } from '../../runtimes/devcontainer.js';
+import { removeWorktreeContainers } from '../../runtimes/devcontainer-teardown.js';
 
 // Cleanup offered after archiving a session that ran in a
 // worktree created by Agent Wrangler. The mapping entry survives archive, so entry.worktree is still
@@ -18,10 +18,15 @@ export const worktreeRemoveHandler = {
     try {
       const repoRoot = await repoRootForWorktree(wt);
       // Containers first: a running one that mounts the worktree's git admin dir
-      // makes `git worktree remove` fail to delete it. ctx.removeWorktreeContainers
+      // makes `git worktree remove` fail to delete it. Bounded and best-effort:
+      // Docker down or slow never fails the removal. ctx.removeWorktreeContainers
       // overrides the docker-shelling helper in tests.
       await (ctx.removeWorktreeContainers || removeWorktreeContainers)(wt.path);
       await removeWorktree({ worktreePath: wt.path, repoRoot });
+      // The folder is gone, so the rest of its devcontainer (networks, volumes,
+      // its image) is the reaper's: now, in the background, not at its next
+      // tick. Never awaited, so slow Docker does not hold the reply.
+      ctx.reapDevcontainers?.();
       // Re-check the branch so the follow-up toast only offers branch deletion when
       // there's a branch left to delete.
       const stillBranch = Boolean(repoRoot && wt.branch && (await branchExists(repoRoot, wt.branch)));

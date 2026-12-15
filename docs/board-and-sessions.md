@@ -487,6 +487,24 @@ match this board's is shown there as **Incompatible** and is sent nothing.
 
 Worktree and devcontainer cleanup is withheld while another session uses the directory or container.
 
+A worktree's devcontainer leaves Docker with it. Removing a worktree from the board takes its
+containers down first; once the folder is gone, however it went (the board, an extension that
+finished a step, `git worktree remove` in a terminal), Agent Wrangler removes what is left of that
+devcontainer within about a minute: containers, the compose project's network, its `<project>_…`
+volumes and the image compose built for it. This also clears what earlier removals left behind, a
+minute after each start.
+
+- Only worktrees a session was started in are watched, and only once their folder is missing. A
+  devcontainer for a folder that still exists is never touched, and neither is any other container,
+  volume or image: a compose stack started from inside the worktree, shared base images and the build
+  cache all stay.
+- Volumes and the image go only for the project named after the worktree's folder
+  (`<folder>_devcontainer`). A project the compose file names itself (`name:`) is shared by every
+  checkout, so only the removed worktree's own containers leave it.
+- Docker being down or slow never blocks or fails a worktree removal; the leftovers are tried again
+  later. Each removal is one line in the server log, starting `[devcontainer-reaper]`.
+- Set `AW_DEVCONTAINER_REAP=0` to turn the background removal off.
+
 ## Settings worth knowing about
 
 **Settings** has Appearance, Decks, Sessions, Automation, Extensions, Shortcuts and Updates tabs, covering:

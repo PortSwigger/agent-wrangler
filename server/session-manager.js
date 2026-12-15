@@ -1384,6 +1384,13 @@ export class SessionManager {
     return attached;
   }
 
+  // Every worktree folder a mapped session, archived or not, was started in:
+  // the folders whose devcontainers the reaper (devcontainer-reaper.js) may
+  // remove once the folder itself is gone.
+  worktreePaths() {
+    return [...new Set([...this.map.values()].map((v) => v.worktree?.path).filter(Boolean))];
+  }
+
   // Mapped sessions still on the board (not archived).
   activeEntries() {
     return [...this.map].filter(([, v]) => !v.archivedAt).map(([sessionId, v]) => ({ sessionId, ...v }));

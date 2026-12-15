@@ -80,6 +80,7 @@ import { createStateStream } from './deck/state.js';
 import { acquireInstanceLock, InstanceLockError } from './instance-lock.js';
 import { resolveTmuxBin, TmuxNotFoundError } from './tmux-resolve.js';
 import { devShutdownConfig, devShutdownDecision } from './dev-shutdown.js';
+import { createDevcontainerReaper } from './devcontainer-reaper.js';
 import { DATA_DIR } from './data-dir.js';
 import { scanAllDaily } from './usage-report.js';
 import { startFdWatchdog } from './fd-watchdog.js';
@@ -220,6 +221,10 @@ function quarantineFor(id, err) {
   log(`[agent-wrangler] extension ${id} quarantined (${entry?.external ? 'installed' : 'builtin'}): ${reason}`);
 }
 const sessionManager = new SessionManager({ runWork: restartBarrier.run });
+// Takes a worktree's devcontainer out of Docker once the worktree folder is
+// gone, whoever removed it (devcontainer-reaper.js). Ticked from start() below.
+const devcontainerReaper = createDevcontainerReaper({ folders: () => sessionManager.worktreePaths() });
+const devcontainerReapEnabled = process.env.AW_DEVCONTAINER_REAP !== '0';
 const taskStore = new TaskStore();
 // Core telemetry (server/telemetry.js): one queue for core and every extension
 // declaring `telemetry:emit`, sent to the built-in collector (or the URL
@@ -1691,6 +1696,9 @@ controlWss.on('connection', (ws) => {
     updates,
     staleGuiSession: () => staleGuiSession,
     recheckGuiSession: async () => { staleGuiSession = await sessionManager.checkGuiSession(); },
+    // After worktree-remove deleted a folder: take the rest of its devcontainer
+    // now, in the background. A sweep reports its own failures and never rejects.
+    reapDevcontainers: () => { if (devcontainerReapEnabled) devcontainerReaper.kick(); },
   };
   ws.on('message', (raw) => {
     lastControlActivity = Date.now();
@@ -1941,6 +1949,14 @@ async function main() {
     setInterval(() => { if (!restartBarrier.draining()) updates.tick(); }, UPDATE_CHECK_MS).unref();
   }
   setInterval(() => installDrift.poll(), 60 * 1000).unref();
+  // The devcontainers of worktrees whose folder is gone. Every minute, first a
+  // minute after listen, so it is never part of a start or a dispatch: a tick is
+  // a stat per worktree and asks Docker nothing unless one is missing. Not run
+  // through backgroundWork: a restart must not wait minutes for Docker to delete
+  // a volume, and a sweep cut short just finishes on the next start.
+  if (devcontainerReapEnabled) {
+    setInterval(() => { if (restartBarrier.accepting()) devcontainerReaper.sweep(); }, 60 * 1000).unref();
+  }
   setInterval(() => backgroundWork('refresh-stale-session', refreshOneStaleSession).catch((err) => logError('[agent-wrangler] session refresh failed:', err?.message || err)), 60 * 1000).unref();
 
   // Background PR check-status poll. setInterval fires on a fixed cadence regardless
