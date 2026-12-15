@@ -128,11 +128,12 @@ update from and cannot be uninstalled.
 Needs you used to be installed from its own repository. It keeps the same id, `needsyou`, so its on/off
 switch and settings carry over.
 
-Its requests now live in its own folder, `~/.agent-wrangler/needsyou/inbox.json`. On the first
-start after the update, Agent Wrangler moves your existing `~/.agent-wrangler/inbox.json` there and
-keeps the old file as `~/.agent-wrangler/inbox.json.migrated`, which you can delete once you're happy.
-The move copies to a temporary file and renames it into place, so a crash part-way leaves the old
-file in use and the next start tries again. Once the new file exists, the old one is never read.
+Its requests now live in its own folder, `~/.agent-wrangler/needsyou/inbox.json`. A few seconds
+after the first start following the update, Agent Wrangler moves your existing
+`~/.agent-wrangler/inbox.json` there and keeps the old file as `~/.agent-wrangler/inbox.json.migrated`,
+which you can delete once you're happy. The new file is written in one step, so a crash part-way
+leaves the old file in use and the next start tries again. Once the new file exists, the old one is
+never read: if one turns up again, it is renamed aside with a timestamp rather than merged.
 
 The built-in one always wins. An installed copy is no longer loaded and has no row in the
 Extensions tab, and Agent Wrangler refuses to install it again. Each start logs where it is, until
@@ -1460,7 +1461,13 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   builtin's id out of the list entirely, records it on `ext.shadowed`, and
   `server/index.js` logs it at each boot while its directory exists. `ext-install`
   refuses an id a builtin owns, or one in `FOLDED_INTO_CORE`, straight after reading
-  its declaration, and `ext-consent` checks again before writing anything. **`hideTool` is the one surface that shapes tools an
+  its declaration, and `ext-consent` checks again before writing anything. Needs you's
+  move of the old `<DATA_DIR>/inbox.json` follows the todos import: the store
+  factory only picks which file to read, because it runs before the instance
+  lock, and the `settle-file` sweep, which starts after the lock, writes the
+  store to `<DATA_DIR>/needsyou/inbox.json` and renames the old file aside. So
+  a duplicate instance that is about to be refused never moves or rewrites the
+  running one's inbox, and start-up recovery waits for the same sweep. **`hideTool` is the one surface that shapes tools an
   extension does NOT own, and it is a VETO that fails OPEN** — `buildMcpServer`
   filters `activeTools()` per request through `deps.ext.hideTool`, a throwing
   filter hides nothing and is logged, because this is a UX narrowing over an

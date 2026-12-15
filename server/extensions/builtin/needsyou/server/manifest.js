@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { InboxStore } from './store.js';
-import { inboxFile, resolveInboxFile } from './data-dir.js';
+import { inboxFile, pickInboxFile } from './data-dir.js';
 import { inboxGraph } from './graph.js';
 import { inboxHandlers } from './handlers/index.js';
 import { inboxTools } from './tools/index.js';
@@ -36,7 +36,7 @@ export default {
   requires: REQUIRES,
   // The bag's `settings` is a read-through { get, all } view (host API 1.3.0),
   // so `all()` per call sees a Settings change without a restart.
-  stores: { inbox: (bag) => new InboxStore({ file: resolveInboxFile({ to: inboxFile(bag), log: bag.log }), getSettings: () => bag.settings?.all?.() ?? {}, log: bag.log }) },
+  stores: { inbox: (bag) => new InboxStore({ file: pickInboxFile({ to: inboxFile(bag) }), getSettings: () => bag.settings?.all?.() ?? {}, log: bag.log }) },
   tools: inboxTools,
   handlers: inboxHandlers,
   graph: inboxGraph,

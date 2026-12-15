@@ -10,29 +10,37 @@ export function inboxFile(_bag) {
   return path.join(DATA_DIR, 'needsyou', 'inbox.json');
 }
 
-// Moves the inbox the installed extension kept at <DATA_DIR>/inbox.json into
-// place, once. It is copied beside the target and renamed, so the target is
-// absent or whole, and only then is the old file renamed to `.migrated`. Nothing
-// is ever merged: once the target exists it wins, so a crash between the two
-// renames cannot duplicate an item. If the move fails, the old file stays in use
-// for this run and the move is tried again at the next start.
-export function resolveInboxFile({ from = LEGACY_INBOX_FILE, to = inboxFile(), log = () => {} } = {}) {
-  if (fs.existsSync(to) || !fs.existsSync(from)) return to;
-  const tmp = `${to}.${process.pid}.migrating`;
-  try {
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(from, tmp);
-    fs.renameSync(tmp, to);
-  } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
-    log(`could not move ${from} to ${to} (${err.message}); using it where it is until the next start`);
-    return from;
+// Which file the store loads. Read-only, because it runs at boot activation,
+// before this instance owns the data dir: a duplicate that is about to be
+// refused must not move a file the running instance is still writing.
+export function pickInboxFile({ from = LEGACY_INBOX_FILE, to = inboxFile() } = {}) {
+  return !fs.existsSync(to) && fs.existsSync(from) ? from : to;
+}
+
+// Runs from a sweep, so only after the instance lock, when this process is the
+// file's only writer and its store holds everything the old file does. The
+// store writes itself to the new file atomically and switches to it; only then
+// is the old file renamed aside, never deleted. A failed write leaves the store
+// on the old file and is retried on the next tick. Returns true once settled.
+export function settleInbox(store, { from = LEGACY_INBOX_FILE, to = inboxFile(), log = () => {} } = {}) {
+  if (store.file === from) {
+    try {
+      store.relocate(to);
+    } catch (err) {
+      log(`could not move ${from} to ${to} (${err.message}); still using it, will retry`);
+      return false;
+    }
+    log(`moved ${from} to ${to}`);
+  } else {
+    store.flush();
   }
+  if (!fs.existsSync(from)) return true;
+  const backup = fs.existsSync(`${from}.migrated`) ? `${from}.migrated-${Date.now()}` : `${from}.migrated`;
   try {
-    fs.renameSync(from, `${from}.migrated`);
-    log(`moved ${from} to ${to}; the old file is kept as ${from}.migrated`);
+    fs.renameSync(from, backup);
+    log(`kept the old ${from} as ${backup}; it is no longer read`);
   } catch (err) {
-    log(`moved ${from} to ${to}, but could not rename the old file (${err.message}); it is no longer read`);
+    log(`could not rename ${from} (${err.message}); it is no longer read`);
   }
-  return to;
+  return true;
 }
