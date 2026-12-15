@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './data-dir.js';
 import { writeJsonAtomic, readJsonOrLoud } from './atomic-json.js';
+import { applyPrLinkStatus, fetchedAtKey, removePrLinkFrom, withFetchedAt, withoutFetchedAt } from './pr-link-status.js';
 
 const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 
@@ -39,6 +40,8 @@ export class TaskStore {
     this.assignments = {};
     this.sessionOrder = {};
     this._legacyTodos = undefined;
+    this._prFetchedAt = new Map();
+    this._linkStatusPending = false;
     this._load();
   }
 
@@ -64,7 +67,7 @@ export class TaskStore {
     this.tasks = tasks.map((t) => ({
       id: t.id,
       name: t.name,
-      links: Array.isArray(t.links) ? t.links : [],
+      links: Array.isArray(t.links) ? withoutFetchedAt(t.links) : [],
       ...(t.archivedAt ? { archivedAt: t.archivedAt } : {}),
     }));
     this.order = this._reconcileOrder(raw.order);
@@ -91,6 +94,7 @@ export class TaskStore {
       sessionOrder: this.sessionOrder,
       ...(this._legacyTodos !== undefined ? { todos: this._legacyTodos } : {}),
     });
+    this._linkStatusPending = false;
   }
 
   snapshot() {
@@ -186,7 +190,7 @@ export class TaskStore {
 
   getLinks(taskId) {
     const task = this.tasks.find((t) => t.id === taskId);
-    return task ? [...(task.links || [])] : [];
+    return task ? withFetchedAt(task.links || [], (url) => this._prFetchedAt.get(fetchedAtKey(taskId, url))) : [];
   }
 
   // Replace a task's whole link list (the MCP set_links contract). Caller has
@@ -194,7 +198,7 @@ export class TaskStore {
   setLinks(taskId, links) {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) return false;
-    task.links = Array.isArray(links) ? [...links] : [];
+    task.links = Array.isArray(links) ? withoutFetchedAt(links) : [];
     this._save();
     return true;
   }
@@ -213,32 +217,39 @@ export class TaskStore {
     return out;
   }
 
-  // Write checkStatus/headSha/dirty/checkStatusFetchedAt/unresolvedCount onto the
-  // matching PR link in place (so a concurrent setLinks replacing the list
-  // is last-writer-wins but the poller never resurrects a removed link).
-  // Always bumps the freshness timestamp on a match, but returns true only
-  // when checkStatus OR dirty actually changed (false if both unchanged or not
-  // found) — that return drives the poller's rebuild, so a stable PR mustn't
-  // trigger a graph broadcast. headSha/unresolvedCount are deliberately EXCLUDED
-  // from that comparison: they render nowhere in public/, so poll-only changes
-  // shouldn't force a graph rebuild — the unresolved-comment notifier reads the
-  // persisted value straight from the store on every sweep regardless of this
-  // return. Poll-only
-  // fields are appended after fetchedAt so existing positional-arg call sites
-  // aren't shifted.
+  // Write the poller's status onto the matching PR link in place (so a
+  // concurrent setLinks replacing the list is last-writer-wins but the poller
+  // never resurrects a removed link). Returns true only when checkStatus or
+  // dirty changed: that drives the poller's rebuild. Nothing is saved here; a
+  // persisted-field change is written by flushLinkStatus at the end of the pass.
   updateLinkStatus(taskId, url, checkStatus, dirty, fetchedAt, unresolvedCount, headSha) {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) return false;
     const link = (task.links || []).find((l) => l.type === 'pr' && l.url === url);
     if (!link) return false;
-    const changed = link.checkStatus !== checkStatus || Boolean(link.dirty) !== Boolean(dirty);
-    link.checkStatus = checkStatus;
-    link.dirty = dirty;
-    link.checkStatusFetchedAt = fetchedAt;
-    link.unresolvedCount = unresolvedCount;
-    if (typeof headSha === 'string' && headSha) link.headSha = headSha;
-    this._save();
+    this._prFetchedAt.set(fetchedAtKey(taskId, url), fetchedAt);
+    const { changed, persist } = applyPrLinkStatus(link, { checkStatus, dirty, unresolvedCount, headSha });
+    if (persist) this._linkStatusPending = true;
     return changed;
+  }
+
+  // The poller's removal of a merged or closed PR: saved with the pass's flush.
+  removePolledPrLink(taskId, url) {
+    const task = this.tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    const next = removePrLinkFrom(task.links || [], url);
+    if (!next) return false;
+    task.links = next;
+    this._prFetchedAt.delete(fetchedAtKey(taskId, url));
+    this._linkStatusPending = true;
+    return true;
+  }
+
+  flushLinkStatus() {
+    if (!this._linkStatusPending) return false;
+    this._save();
+    this._linkStatusPending = false;
+    return true;
   }
 
   unassign(sessionId) {
