@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import manifest, { dir, SETTINGS } from './manifest.js';
-import { DATA_DIR, inboxFile } from './data-dir.js';
 
 test('the manifest keeps the installed id, requires and engines', () => {
   assert.equal(manifest.id, 'needsyou');
@@ -29,10 +28,6 @@ test('every declared asset and skill exists', () => {
     assert.ok(fs.existsSync(path.join(dir, rel)), rel);
   }
   assert.match(fs.readFileSync(path.join(dir, 'skills/needs-you/SKILL.md'), 'utf8'), /^---\nname: needs-you\n/);
-});
-
-test('requests stay in DATA_DIR/inbox.json, where the installed copy kept them', () => {
-  assert.equal(inboxFile(), path.join(DATA_DIR, 'inbox.json'));
 });
 
 test('the store factory reads maxOpenPerSession through the bag settings view', () => {

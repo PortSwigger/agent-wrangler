@@ -126,7 +126,13 @@ update from and cannot be uninstalled.
 ### Needs you, formerly installed separately
 
 Needs you used to be installed from its own repository. It keeps the same id, `needsyou`, so its on/off
-switch and settings carry over, and its requests stay in `~/.agent-wrangler/inbox.json`.
+switch and settings carry over.
+
+Its requests now live in its own folder, `~/.agent-wrangler/needsyou/inbox.json`. On the first
+start after the update, Agent Wrangler moves your existing `~/.agent-wrangler/inbox.json` there and
+keeps the old file as `~/.agent-wrangler/inbox.json.migrated`, which you can delete once you're happy.
+The move copies to a temporary file and renames it into place, so a crash part-way leaves the old
+file in use and the next start tries again. Once the new file exists, the old one is never read.
 
 The built-in one always wins. An installed copy is no longer loaded and has no row in the
 Extensions tab, and Agent Wrangler refuses to install it again. Each start logs where it is, until
@@ -136,7 +142,7 @@ you delete it:
 rm -rf ~/.agent-wrangler/extensions/.generations/needsyou ~/.agent-wrangler/extensions/needsyou
 ```
 
-Deleting it doesn't touch your requests.
+Deleting it doesn't touch your requests, which are outside both folders.
 
 ### Sound cues
 
