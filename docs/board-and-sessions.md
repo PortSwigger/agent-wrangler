@@ -487,6 +487,36 @@ match this board's is shown there as **Incompatible** and is sent nothing.
 
 Worktree and devcontainer cleanup is withheld while another session uses the directory or container.
 
+A worktree's devcontainer leaves Docker with it. Removing a worktree from the board takes its
+containers down first, and an extension that removes a worktree may clean Docker up itself before it
+does. Whatever is still there once the folder is gone, however it went (the board, an extension that
+finished a step, `git worktree remove` in a terminal), Agent Wrangler removes within about a minute:
+containers, the compose project's network, its `<project>_…` volumes and the image compose built for
+it. A minute after each start it does the same for worktrees that went while it was not running.
+
+It removes a compose project only on proof that the project was that worktree's:
+
+- While a worktree a session was started in is on disk, Agent Wrangler notes once a minute which
+  compose project each devcontainer in Docker is running for which folder (one `docker ps`), whoever
+  started it: the devcontainer runtime, or an agent in a local session. The note is kept in
+  `devcontainer-projects.json` in the data directory, so it outlasts the container and a restart.
+- Proof is a devcontainer container of that folder still in Docker, or that note. A folder's name is
+  never proof: a checkout with the same folder name somewhere else gets the same project name. So a
+  worktree that never ran Docker loses nothing, and neither does one whose devcontainer came and went
+  before Agent Wrangler could note it, such as leftovers from before this existed that have no
+  container left. Those stay until removed by hand.
+- A project is left whole when it is not the worktree's alone: another folder has containers in it,
+  another folder was ever noted running it, the compose file names it itself (`name:`, shared by every
+  checkout, so only the removed worktree's own containers leave it), or one of its volumes, networks or
+  images was made after the worktree's devcontainer was last seen.
+- A devcontainer for a folder that still exists is never touched, and neither is any other container,
+  volume or image: a compose stack started from inside the worktree, shared base images and the build
+  cache all stay.
+- Docker being down or slow never blocks or fails a worktree removal; the leftovers are tried again
+  later. Each removal is one line in the server log, starting `[devcontainer-reaper]`, and so is each
+  project left alone, with the reason.
+- Set `AW_DEVCONTAINER_REAP=0` to turn the noting and the background removal off.
+
 ## Settings worth knowing about
 
 **Settings** has Appearance, Decks, Sessions, Automation, Extensions, Shortcuts and Updates tabs, covering:
