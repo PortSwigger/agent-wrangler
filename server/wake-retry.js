@@ -1,8 +1,9 @@
 // An automated wake refused with a retryable error (err.retryable === true, e.g.
 // an extension's launchContext `{ refuse, retryable: true }` or a pending
-// restart) is retried with backoff capped at 30 seconds, about 5 minutes in all,
-// before the caller surfaces the error. Any other error is thrown at once.
-export const WAKE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, ...Array(9).fill(30000)];
+// restart) is retried six times, after 1, 2, 4, 8, 16 and 32 seconds (about 63
+// seconds in all), before the caller surfaces the error. Any other error is thrown
+// at once.
+export const WAKE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 32000];
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

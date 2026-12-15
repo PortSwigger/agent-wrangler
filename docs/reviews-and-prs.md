@@ -167,8 +167,8 @@ nudged: Auto-fix off, a task-scope link, an archived or snoozed session, a held
 notice, a failed wake, or no session to deliver to. This covers checks, conflicts, review threads and auto-merge.
 
 A wake that is turned away with an error marked safe to retry, such as an extension still
-catching up after the computer wakes, is tried again with growing waits of up to 30 seconds,
-for about 5 minutes. A session archived or snoozed in that time is not woken; one resumed in
+catching up after the computer wakes, is tried again up to six times, after 1, 2, 4, 8, 16
+and 32 seconds (about a minute in all). A session archived or snoozed in that time is not woken; one resumed in
 that time receives the notice in its pane. The **Couldn't wake** notification shows only once
 those attempts run out. Status notices and snooze wake-up notes are retried the same way.
 

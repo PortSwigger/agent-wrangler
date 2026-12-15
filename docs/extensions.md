@@ -2446,8 +2446,8 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   without asking later hooks or caching a partial context. With `retryable: true`
   (2.7.0) beside it, the thrown error carries `retryable: true`: say so only when nothing
   was changed and the same launch may succeed shortly. Core's automated wakes (PR
-  notices, status notices and snooze wake-up notes) then try again with backoff of up to
-  30 seconds, for about 5 minutes, before surfacing the reason. Other refusals surface at once.
+  notices, status notices and snooze wake-up notes) then try again up to six times, after
+  1, 2, 4, 8, 16 and 32 seconds, before surfacing the reason. Other refusals surface at once.
   `refuseIfSet` (1.51.0) lists `UPPER_SNAKE` variable names that the pane checks
   under `/bin/sh` after the user's shell has started (so tmux's global
   environment and shell startup files count), before the agent runs: if any is

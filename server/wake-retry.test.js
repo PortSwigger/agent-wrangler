@@ -4,10 +4,8 @@ import { retryRetryable, WAKE_RETRY_DELAYS_MS } from './wake-retry.js';
 
 const busy = () => Object.assign(new Error('busy'), { retryable: true });
 
-test('the default backoff waits at most 30s at a time and about 5 minutes in all', () => {
-  assert.ok(WAKE_RETRY_DELAYS_MS.every((ms) => ms <= 30000));
-  const total = WAKE_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
-  assert.ok(total >= 290000 && total <= 310000, String(total));
+test('the default backoff is six retries after 1, 2, 4, 8, 16 and 32 seconds', () => {
+  assert.deepEqual(WAKE_RETRY_DELAYS_MS, [1000, 2000, 4000, 8000, 16000, 32000]);
 });
 
 test('a retryable failure is retried after each delay until it succeeds', async () => {
