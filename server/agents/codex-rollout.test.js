@@ -100,6 +100,138 @@ function resumedUsageFixture(oldCounts, newCounts, kind = 'rewind') {
   return { root, uuid, oldFile, newFile };
 }
 
+const requestUsage = (input, cached = 0, output = 0) => ({
+  input_tokens: input, cached_input_tokens: cached, output_tokens: output, total_tokens: input + output,
+});
+const response = (id, usage, extra = {}) => ({
+  type: 'token_usage_record', payload: { response_id: id, usage, ...extra },
+});
+const compacted = (record, id = record.payload.response_id) => ({
+  type: 'compacted', payload: { compaction_response_id: id, latest_token_usage_record: record.payload },
+});
+const snapshot = (total, last) => ({
+  type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: total, last_token_usage: last } },
+});
+function appendEntries(file, ...entries) {
+  fs.appendFileSync(file, entries.map(JSON.stringify).join('\n') + '\n');
+}
+
+test('analyzeCodex counts each compaction once across windows and resumed rollouts', async () => {
+  const { root, uuid, oldFile, newFile } = resumedUsageFixture([[100, 100]], []);
+  const first = response('first', requestUsage(80, 30, 4));
+  const second = response('second', requestUsage(80, 30, 4));
+  appendEntries(oldFile, first, compacted(first), snapshot(requestUsage(100), requestUsage(100)),
+    response('ordinary', requestUsage(20)), snapshot(requestUsage(120), requestUsage(20)),
+    compacted(second));
+  appendEntries(newFile, compacted(first), second, compacted(second),
+    response('resumed', requestUsage(10)), snapshot(requestUsage(130), requestUsage(10)));
+  const r = await analyzeCodex(uuid, { sessionsDir: root });
+  assert.deepEqual(r.tokens, { input: 230, cacheRead: 60, output: 8, cacheWrite: 0 });
+});
+
+test('analyzeCodex prices a compaction identically when the counter omits, includes or batches it', async () => {
+  const large = requestUsage(300_000, 200_000, 1000);
+  const compact = response('compact', large, { model: 'gpt-6-sol' });
+  const next = requestUsage(10_000, 1000, 200);
+  const combined = requestUsage(310_000, 201_000, 1200);
+  const ordinary = response('next', next);
+  for (const [mode, entries] of Object.entries({
+    omitted: [ordinary, snapshot(next, next)],
+    included: [snapshot(large, large), ordinary, snapshot(combined, next)],
+    batched: [ordinary, snapshot(combined, next)],
+    'missing last usage': [ordinary, snapshot(combined)],
+    'combined last usage': [ordinary, snapshot(combined, combined)],
+    'counter-only next call': [snapshot(combined, next)],
+  })) {
+    const { root, uuid } = fixtureTimestamped([
+      { type: 'turn_context', payload: { model: 'gpt-6-luna' } },
+      compact, compacted(compact), ...entries,
+    ]);
+    const r = await analyzeCodex(uuid, { sessionsDir: root });
+    const long = { input: 100_000, cacheRead: 200_000, output: 1000 };
+    assert.deepEqual(r.totals, {
+      'gpt-6-sol': { ...long, long },
+      'gpt-6-luna': { input: 9000, cacheRead: 1000, output: 200 },
+    }, mode);
+    assert.ok(Math.abs(r.usd - 0.49601) < 1e-10, mode);
+  }
+});
+
+test('analyzeCodex keeps counter-only history alongside a recorded long final response', async () => {
+  const final = requestUsage(300_000, 200_000, 1000);
+  const { root, uuid } = fixtureTimestamped([
+    { type: 'turn_context', payload: { model: 'gpt-6-sol' } },
+    response('final', final, { thread_token_usage: requestUsage(700_000, 200_000, 1200) }),
+    snapshot(requestUsage(700_000, 200_000, 1200), final),
+  ]);
+  const r = await analyzeCodex(uuid, { sessionsDir: root });
+  assert.deepEqual(r.totals['gpt-6-sol'], {
+    input: 500_000, cacheRead: 200_000, output: 1200,
+    long: { input: 100_000, cacheRead: 200_000, output: 1000 },
+  });
+});
+
+test('analyzeCodex keeps final response spend and context stable when its counter arrives late', async () => {
+  const id = '11111111-2222-3333-4444-555555555555';
+  const { root, files } = rolloutTree([id]);
+  const file = files[id];
+  const modelsCachePath = fixtureModelsCache([{ slug: 'example', contextWindow: 1000 }]);
+  const final = response('final', requestUsage(300, 100, 10), { model: 'gpt-6-sol' });
+  appendEntries(file, { type: 'session_meta', payload: { id } },
+    { type: 'turn_context', payload: { model: 'example' } },
+    snapshot(requestUsage(100), requestUsage(100)), final, final);
+  const analyze = () => analyzeCodex(id, { sessionsDir: root, modelsCachePath });
+  const before = await analyze();
+  assert.deepEqual(before.tokens, { input: 300, cacheRead: 100, output: 10, cacheWrite: 0 });
+  assert.equal(before.contextPercent, 30);
+  appendEntries(file, snapshot(requestUsage(400, 100, 10), final.payload.usage));
+  const after = await analyze();
+  assert.deepEqual(after.totals, before.totals);
+  assert.equal(after.usd, before.usd);
+  assert.equal(after.contextPercent, 30);
+});
+
+test('analyzeCodex ignores restored history, foreign responses and incomplete records for spend', async () => {
+  const { root, uuid, newFile } = resumedUsageFixture([[100, 100]], []);
+  const history = response('old', requestUsage(200));
+  appendEntries(newFile, compacted(history, null), compacted(history, 'different'),
+    response('foreign', requestUsage(200), { thread_id: 'another-thread' }),
+    response('partial', { input_tokens: 20 }), response('bad', requestUsage(20, 30)),
+    response(null, requestUsage(50)), snapshot(requestUsage(100), requestUsage(100)));
+  const r = await analyzeCodex(uuid, { sessionsDir: root });
+  assert.equal(r.tokens.input, 100);
+  assert.equal(r.tokens.cacheRead, 0);
+});
+
+test('analyzeCodex reconciles a delayed final response across a resume and keeps counter-only calls', async () => {
+  const { root, uuid, oldFile, newFile } = resumedUsageFixture([[100, 100]], []);
+  const tail = response('tail', requestUsage(30));
+  appendEntries(oldFile, tail);
+  appendEntries(newFile, tail, snapshot(requestUsage(130), requestUsage(30)),
+    response('resumed', requestUsage(30)), snapshot(requestUsage(160), requestUsage(30)),
+    snapshot(requestUsage(190), requestUsage(30)));
+  const r = await analyzeCodex(uuid, { sessionsDir: root });
+  assert.equal(r.tokens.input, 190);
+});
+
+test('analyzeCodex bills a sub-agent’s own compaction and final response once in the parent', async () => {
+  const { root, uuid } = fixtureSessions();
+  const id = '77777777-7777-7777-7777-777777777777';
+  const file = path.join(root, `rollout-2026-06-10T09-05-00-${id}.jsonl`);
+  const owner = { thread_id: id, session_id: uuid, model: 'gpt-6-sol' };
+  const compact = response('compact', requestUsage(200), owner);
+  const meta = { id, session_id: uuid, parent_thread_id: uuid, thread_source: 'subagent' };
+  appendEntries(file, { type: 'session_meta', payload: meta },
+    response('inherited', requestUsage(999), { thread_id: uuid }),
+    compact, compacted(compact), response('tail', requestUsage(100), owner));
+  const child = await analyzeCodex(id, { sessionsDir: root });
+  const parent = await analyzeCodex(uuid, { sessionsDir: root });
+  assert.equal(child.tokens.input, 300);
+  assert.equal(parent.tokens.input, 1600);
+  assert.equal(parent.subAgentUsd, child.usd);
+  assert.equal(parent.subAgents[0].usd, child.usd);
+});
+
 test('analyzeCodex counts each new call when an interrupt resume carries the old cumulative counter', async () => {
   const { root, uuid } = resumedUsageFixture([[100, 100], [200, 100], [200, 100]], [[260, 60], [310, 50]], 'interrupt');
   const r = await analyzeCodex(uuid, { sessionsDir: root });
