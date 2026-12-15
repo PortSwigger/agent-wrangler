@@ -156,10 +156,7 @@ test('a restart mid-send leaves the answer uncertain; a retry that was waiting i
   assert.match(was.answer.deliveryError, /stopped while this was being sent/);
   assert.equal(after.store.get(waiting.id).answer.delivery, 'pending', 'a waiting retry is kept');
   assert.equal(after.store.get(notice.id).closeNotice.delivery, 'pending', 'a closure notice waits for the agent');
-  const saved = () => JSON.parse(fs.readFileSync(file, 'utf8')).items.find((i) => i.id === sending.id).answer.delivery;
-  assert.equal(saved(), 'sending', 'loading never writes: it runs before the instance lock');
-  await sweep('settle-file').run({ host: after.host });
-  assert.equal(saved(), 'uncertain', 'the settle sweep persists the recovery');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).items.find((i) => i.id === sending.id).answer.delivery, 'uncertain', 'recovery is persisted');
 
   await sweep('delivery').run({ host: after.host });
   assert.equal(after.store.get(waiting.id).resolvedReason, 'delivered');

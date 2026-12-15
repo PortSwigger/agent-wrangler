@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import manifest, { dir, SETTINGS } from './manifest.js';
+import { DATA_DIR, inboxFile } from './data-dir.js';
 
 test('the manifest keeps the installed id, requires and engines', () => {
   assert.equal(manifest.id, 'needsyou');
@@ -28,6 +29,22 @@ test('every declared asset and skill exists', () => {
     assert.ok(fs.existsSync(path.join(dir, rel)), rel);
   }
   assert.match(fs.readFileSync(path.join(dir, 'skills/needs-you/SKILL.md'), 'utf8'), /^---\nname: needs-you\n/);
+});
+
+test('requests live in the extension\'s own folder, DATA_DIR/needsyou/inbox.json', () => {
+  assert.equal(inboxFile(), path.join(DATA_DIR, 'needsyou', 'inbox.json'));
+});
+
+test('the installed copy\'s inbox.json is left alone and not read; the built-in starts empty and saves to its own folder', () => {
+  fs.rmSync(path.dirname(inboxFile()), { recursive: true, force: true });
+  const old = path.join(DATA_DIR, 'inbox.json');
+  const bytes = JSON.stringify({ version: 1, items: [{ id: 'x' }], canAsk: {} });
+  fs.writeFileSync(old, bytes);
+  const store = manifest.stores.inbox({ id: 'inbox', extId: 'needsyou', log: () => {} });
+  assert.deepEqual(store.snapshot(), []);
+  store.create({ source: 'agent', kind: 'decision', sessionId: 's1', taskId: null, title: 'New', body: '', options: [], allowFreeText: true });
+  assert.ok(fs.existsSync(inboxFile()));
+  assert.equal(fs.readFileSync(old, 'utf8'), bytes);
 });
 
 test('the store factory reads maxOpenPerSession through the bag settings view', () => {

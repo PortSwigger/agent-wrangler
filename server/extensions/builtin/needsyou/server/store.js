@@ -44,7 +44,6 @@ export class InboxStore {
     this.canAsk = Object.create(null);
     // Seeded from the clock so a restart never hands a tab a rev it already saw.
     this._rev = now();
-    this._dirty = false;
     this._load();
   }
 
@@ -69,25 +68,7 @@ export class InboxStore {
     if (raw.canAsk && typeof raw.canAsk === 'object') {
       for (const [sid, v] of Object.entries(raw.canAsk)) if (isOverride(v)) this.canAsk[sid] = v;
     }
-    this._dirty = this._recoverInterrupted();
-  }
-
-  // The constructor only reads: it runs at boot activation, before this
-  // instance owns the data dir. These two write, so they are called from the
-  // settle sweep, which starts after the instance lock.
-  flush() {
-    if (this._dirty) this._save();
-  }
-
-  relocate(file) {
-    const prev = this.file;
-    this.file = file;
-    try {
-      this._save();
-    } catch (err) {
-      this.file = prev;
-      throw err;
-    }
+    if (this._recoverInterrupted()) writeJsonAtomic(this.file, { version: FILE_VERSION, items: this.items, canAsk: this.canAsk });
   }
 
   // A send cut off by a restart: an answer may already be in the session, so
@@ -117,7 +98,6 @@ export class InboxStore {
 
   _save() {
     writeJsonAtomic(this.file, { version: FILE_VERSION, items: this.items, canAsk: this.canAsk });
-    this._dirty = false;
     this._rev++;
   }
 

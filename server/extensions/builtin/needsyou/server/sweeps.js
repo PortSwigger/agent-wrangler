@@ -1,5 +1,4 @@
 import { deliverAnswer, isDue } from './answer.js';
-import { settleInbox } from './data-dir.js';
 
 // Expiry, delivery and retention sweeps (docs/specs/ws5-lifecycle.md). A sweep is
 // `{ id, everyMs, run({ host }) }`, fire-and-forget; a throw is logged by the host.
@@ -8,7 +7,6 @@ import { settleInbox } from './data-dir.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_RETENTION_DAYS = 7;
 const BOOT_DELAY_MS = 30_000;
-const SETTLE_EVERY_MS = 5_000;
 
 function retentionMs(host) {
   const v = host.settings?.get?.('retentionDays');
@@ -76,19 +74,9 @@ async function sendDue(host) {
 // store instance. The wrangler builds the store afresh on every activation, so
 // keying on it (not a closure flag) runs it again after a disable and enable.
 // Later ticks are a WeakSet lookup and nothing more.
-export function makeSweeps({ paths = {} } = {}) {
+export function makeSweeps() {
   const bootDone = new WeakSet();
-  const settled = new WeakSet();
   return [
-    {
-      id: 'settle-file',
-      everyMs: SETTLE_EVERY_MS,
-      run: ({ host }) => {
-        const store = host.stores.inbox;
-        if (settled.has(store)) return;
-        if (settleInbox(store, { ...paths, log: (line) => host.log?.(line) })) settled.add(store);
-      },
-    },
     { id: 'retention', everyMs: 60 * 60 * 1000, run: ({ host }) => removeExpiredResolved(host) },
     { id: 'expiry', everyMs: 60 * 1000, run: ({ host }) => resolveExpired(host) },
     { id: 'delivery', everyMs: 15 * 1000, run: ({ host }) => sendDue(host) },
