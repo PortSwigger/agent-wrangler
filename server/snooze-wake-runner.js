@@ -1,6 +1,8 @@
 import { wakeDir } from './wake-dir.js';
 import { sendText as defaultSendText } from './tmux-scraper.js';
 import { descendantIdsOf } from './control/handlers/archive.js';
+import { retryRetryable } from './wake-retry.js';
+import { adapterFor } from './agents/index.js';
 
 // Automated snooze wake. A snooze that has ELAPSED (until <= now) AND carries a
 // non-empty comment auto-wakes: the note is delivered auto-submitted and the snooze
@@ -78,8 +80,47 @@ export async function wakeCommentedSnooze(sessionId, deps) {
   const dir = await wakeDir(entry, sessionId);
   // Already CLAIMED above (clearSnooze before either branch) — deliver via the resume
   // intent so it auto-runs unattended.
-  await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
+  try {
+    await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
+  } catch (err) {
+    if (err?.retryable !== true) throw err;
+    // A retryable refusal is retried in the background so the serial sweep is not
+    // held for minutes. The claim is already ours, so each attempt re-reads the entry:
+    // archived or snoozed again cancels; a session woken meanwhile gets the note pasted.
+    retryRetryable((i) => (i === 0 ? Promise.reject(err) : retryClaimedSnooze(sessionId, comment, deps)), deps.retry)
+      .then((mode) => (mode === 'live' || mode === 'dormant' ? deps.onRetryWoken?.() : undefined))
+      .catch((retryErr) => deps.onWakeError?.(sessionId, retryErr))
+      .catch(() => {});
+    return { sessionId, mode: 'retrying' };
+  }
   return { sessionId, mode: 'dormant' };
+}
+
+async function retryClaimedSnooze(sessionId, comment, deps) {
+  const { sessionManager, tmuxFor, socketFor } = deps;
+  const sendText = deps.sendText ?? defaultSendText;
+  const entry = sessionManager.entryFor(sessionId);
+  if (!entry || entry.archivedAt || entry.snooze) return 'skip';
+  const live = tmuxFor(sessionId);
+  if (live) {
+    await sendText(live, comment, socketFor(sessionId));
+    return 'live';
+  }
+  const dir = await wakeDir(entry, sessionId);
+  const fresh = sessionManager.entryFor(sessionId);
+  if (!fresh || fresh.archivedAt || fresh.snooze) return 'skip';
+  const woken = tmuxFor(sessionId);
+  if (woken) {
+    await sendText(woken, comment, socketFor(sessionId));
+    return 'live';
+  }
+  const carried = !sessionManager.isResuming?.(sessionId) && adapterFor(fresh.agent).resumeCarriesIntent;
+  const res = await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
+  if (!carried) {
+    const tmux = res?.tmux ?? tmuxFor(sessionId);
+    if (tmux) await sendText(tmux, comment, socketFor(sessionId));
+  }
+  return 'dormant';
 }
 
 // The tick: wake every due commented snooze, isolating failures so one bad wake can't
@@ -122,7 +163,7 @@ export function createSnoozeWakeSweeper(deps, { onWoken } = {}) {
     if (sweeping) return { skipped: true };
     sweeping = true;
     try {
-      const woken = await fireDueSnoozeWakes(deps, now);
+      const woken = await fireDueSnoozeWakes({ ...deps, onRetryWoken: onWoken ? () => onWoken(1) : undefined }, now);
       if (woken && onWoken) await onWoken(woken);
       return { skipped: false, woken };
     } finally {

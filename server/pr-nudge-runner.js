@@ -1,5 +1,6 @@
 import { wakeDir } from './wake-dir.js';
 import { adapterFor } from './agents/index.js';
+import { retryRetryable } from './wake-retry.js';
 
 // Deliver a PR check-status transition nudge to the owning session, treating a
 // DORMANT session exactly like an idle-but-live one — dormancy is only a RAM
@@ -27,9 +28,28 @@ import { adapterFor } from './agents/index.js';
 // only place they close their windows. Deps injected (no session-manager import).
 // Returns the mode: 'live' (pasted) | 'held' (live pane, queued behind a draft or dialog) | 'dormant' | 'dormant-held' (woken, line queued) | 'skip' (archived/gone) | 'error' (resume
 // failed). Only 'dormant' warrants the caller's rebuild(); 'error' must NOT rebuild
-// (nothing woke) and is surfaced via onError instead.
+// (nothing woke) and is surfaced via onError instead. A retryable refusal reruns
+// the whole attempt after a backoff (wake-retry.js), so every guard below sees the
+// entry as it is then; onError fires once, after the retries run out.
 export async function deliverPrNudge(ev, entry, deps) {
-  const { message, tmuxFor, socketFor, sessionManager, onError, paneDeferral } = deps;
+  try {
+    return await retryRetryable((i) => attemptPrNudge(ev, i === 0 ? entry : deps.sessionManager.entryFor(ev.ownerId), deps), deps.retry);
+  } catch (err) {
+    if (!wakeFailures.has(err)) throw err;
+    deps.onError?.(ev, err);
+    return 'error';
+  }
+}
+
+const wakeFailures = new WeakSet();
+const wakeFailure = (err) => {
+  const e = err instanceof Error ? err : new Error(String(err));
+  wakeFailures.add(e);
+  return e;
+};
+
+async function attemptPrNudge(ev, entry, deps) {
+  const { message, tmuxFor, socketFor, sessionManager, paneDeferral } = deps;
   const id = ev.ownerId;
 
   const target = tmuxFor(id);
@@ -88,25 +108,16 @@ export async function deliverPrNudge(ev, entry, deps) {
   // nudge, so every transition is delivered rather than the second silently coalesced.
   const owned = !sessionManager.isResuming(id);
   const intentCarriesNudge = owned && adapterFor(fresh.agent).resumeCarriesIntent;
-  try {
-    const res = await sessionManager.resume(id, dir, { intent: message, reason: 'pr-nudge' });
-    if (!intentCarriesNudge) {
-      const tmux = res?.tmux ?? tmuxFor(id);
-      const socket = sessionManager.entryFor(id)?.socket ?? '';
-      // No explicit pane-readiness wait here: waitForPaneReady lives in the
-      // control-handlers layer, which this leaf runner must not import — so this
-      // mirrors the joined path's exact timing and shares its paste-timing residual.
-      if (tmux) {
-        const sent = await paneDeferral.deliverOrDefer({ id, text: message, tmux, socket });
-        if (sent === 'deferred') return 'dormant-held';
-      } else {
-        onError?.(ev, new Error('resume produced no live pane to deliver the PR nudge'));
-        return 'error';
-      }
-    }
-  } catch (err) {
-    onError?.(ev, err);
-    return 'error';
+  const res = await sessionManager.resume(id, dir, { intent: message, reason: 'pr-nudge' }).catch((err) => { throw wakeFailure(err); });
+  if (!intentCarriesNudge) {
+    const tmux = res?.tmux ?? tmuxFor(id);
+    const socket = sessionManager.entryFor(id)?.socket ?? '';
+    // No explicit pane-readiness wait here: waitForPaneReady lives in the
+    // control-handlers layer, which this leaf runner must not import — so this
+    // mirrors the joined path's exact timing and shares its paste-timing residual.
+    if (!tmux) throw wakeFailure(new Error('resume produced no live pane to deliver the PR nudge'));
+    const sent = await paneDeferral.deliverOrDefer({ id, text: message, tmux, socket }).catch((err) => { throw wakeFailure(err); });
+    if (sent === 'deferred') return 'dormant-held';
   }
   return 'dormant';
 }

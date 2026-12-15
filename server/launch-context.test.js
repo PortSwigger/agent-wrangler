@@ -213,6 +213,15 @@ test('a hook may deliberately refuse a launch without asking later hooks or cach
   assert.equal(lastLaunchContext('refused'), EMPTY_LAUNCH_CONTEXT);
 });
 
+test('a refusal marked retryable keeps that flag on the thrown error', async () => {
+  await assert.rejects(collectLaunchContext({ sid: 'retry' }, {
+    ext: registry(['a', () => ({ refuse: 'busy, try again', retryable: true })]), onError: () => {},
+  }), (err) => err.message === 'busy, try again' && err.retryable === true);
+  await assert.rejects(collectLaunchContext({ sid: 'final' }, {
+    ext: registry(['a', () => ({ refuse: 'no', retryable: 'yes' })]), onError: () => {},
+  }), (err) => err.message === 'no' && !('retryable' in err));
+});
+
 test('a blank or non-string refusal is ignored', async () => {
   for (const refuse of ['', '   ', 7, null, false]) {
     assert.deepEqual(await collectLaunchContext({ sid: 'blank-refusal' }, {

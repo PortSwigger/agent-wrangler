@@ -505,6 +505,32 @@ test('deliverNotice propagates a dormant resume failure', async () => {
   await assert.rejects(deliverNotice('CARD1', 'notice', d), /resume failed/);
 });
 
+test('deliverNotice retries a retryable wake refusal, then wakes the subscriber', async () => {
+  const d = deps({ entries: { CARD1: { agent: 'claude', cwd: os.tmpdir() } } });
+  d.wakesDormant = () => true;
+  d.sessionManager.isResuming = () => false;
+  const resume = d.sessionManager.resume;
+  let refusals = 2;
+  d.sessionManager.resume = async (...a) => {
+    if (refusals-- > 0) throw Object.assign(new Error('busy'), { retryable: true });
+    return resume(...a);
+  };
+  d.retry = { delays: [1, 2, 4], sleep: async () => {} };
+  assert.equal((await deliverNotice('CARD1', 'notice', d)).mode, 'dormant');
+  assert.equal(d.resumed.length, 1);
+});
+
+test('deliverNotice gives up after the last retryable refusal', async () => {
+  const d = deps({ entries: { CARD1: { agent: 'claude', cwd: os.tmpdir() } } });
+  d.wakesDormant = () => true;
+  d.sessionManager.isResuming = () => false;
+  let attempts = 0;
+  d.sessionManager.resume = async () => { attempts += 1; throw Object.assign(new Error('busy'), { retryable: true }); };
+  d.retry = { delays: [1, 2], sleep: async () => {} };
+  await assert.rejects(deliverNotice('CARD1', 'notice', d), /busy/);
+  assert.equal(attempts, 3);
+});
+
 test('a subscriber archived during socket readiness receives no notice', async () => {
   const d = socketDeps({ agent: 'claude' });
   const entry = d.sessionManager.entryFor('CARD1');

@@ -164,10 +164,12 @@ export async function collectLaunchContext(
     }
     if (out == null) continue;
     if (typeof out !== 'object' || Array.isArray(out)) {
-      onError(`[ext:${extId}] session.launchContext must return { env?, secretEnv?, addDirs?, codexConfig?, claudeHooks?, refuse?, refuseIfSet? } — ignored`);
+      onError(`[ext:${extId}] session.launchContext must return { env?, secretEnv?, addDirs?, codexConfig?, claudeHooks?, refuse?, retryable?, refuseIfSet? } — ignored`);
       continue;
     }
-    if (typeof out.refuse === 'string' && out.refuse.trim()) throw new Error(out.refuse.trim());
+    if (typeof out.refuse === 'string' && out.refuse.trim()) {
+      throw Object.assign(new Error(out.refuse.trim()), out.retryable === true ? { retryable: true } : {});
+    }
     for (const [k, v] of Object.entries(out.env || {})) {
       if (!ENV_NAME_RE.test(k) || typeof v !== 'string') {
         onError(`[ext:${extId}] session.launchContext env ${JSON.stringify(k)} dropped (name must match ${ENV_NAME_RE}, value must be a string)`);

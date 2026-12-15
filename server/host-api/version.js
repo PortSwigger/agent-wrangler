@@ -677,7 +677,11 @@ import semver from 'semver';
 // `api.mountSession`'s `view: 'diff'` (and its handle's show): the scope the diff
 // opens on, 'uncommitted', 'branch', 'pr' or 'auto'. An older board ignores it
 // and opens on Uncommitted, so board halves that need it declare `^2.6.0`.
-export const HOST_API_VERSION = '2.6.0';
+// 2.7.0 adds `retryable: true` beside a `session.launchContext` `refuse`: core's
+// automated wakes retry such a refusal with backoff before surfacing it. An older
+// server ignores the flag and surfaces the refusal at once, so a manifest needs
+// no range change to send it.
+export const HOST_API_VERSION = '2.7.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';
