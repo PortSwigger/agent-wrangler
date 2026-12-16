@@ -42,7 +42,7 @@ export function createInboxToasts(api, openItem) {
   const active = new Map();
   let initialised = false;
   let latest = null;
-  const enabled = () => api.settings()?.toastNotifications === true;
+  const enabled = () => api.settings()?.toastNotifications !== false;
 
   function withdraw(id) {
     active.delete(id);

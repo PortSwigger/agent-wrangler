@@ -96,15 +96,19 @@ test('the badge is graph.inbox.open', () => {
   assert.equal(c.contributions.view.badge({}), 0);
 });
 
-test('toasts require explicit opt-in and ignore the historical setting', () => {
-  for (const settings of [{}, { notifyToasts: true }, { toastNotifications: false }, { toastNotifications: 'true' }, { toastNotifications: 1 }]) {
+test('toasts are on unless explicitly turned off', () => {
+  for (const settings of [{}, { notifyToasts: false }, { toastNotifications: true }, { toastNotifications: 'false' }, { toastNotifications: 0 }]) {
     const c = loadClient(settings);
     c.update(graphOf([]));
-    c.update(graphOf([statusItem(), item({ blocking: true, urgency: 'high' })]));
-    c.update(graphOf([]));
-    assert.deepEqual(c.notifications, []);
-    assert.deepEqual(c.withdrawn, []);
+    c.update(graphOf([item()]));
+    assert.equal(c.notifications.length, 1);
   }
+  const off = loadClient({ toastNotifications: false });
+  off.update(graphOf([]));
+  off.update(graphOf([statusItem(), item({ blocking: true, urgency: 'high' })]));
+  off.update(graphOf([]));
+  assert.deepEqual(off.notifications, []);
+  assert.deepEqual(off.withdrawn, []);
 });
 
 test('the first valid inbox snapshot is silent, including after a reload', () => {
@@ -147,7 +151,7 @@ test('view, card, repeated and reconnect snapshots never repeat a toast or a res
 });
 
 test('enabling toasts never replays items seen while disabled or closed items that reopen', () => {
-  const c = loadClient();
+  const c = loadClient({ toastNotifications: false });
   const existing = item();
   const later = item();
   c.update(graphOf([]));

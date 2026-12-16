@@ -217,3 +217,16 @@ test('a request with questions toasts its count and only View request, which ope
   await h.click('r1', 'view');
   assert.deepEqual([h.opened, h.sent], [['r1'], []]);
 });
+
+test('an unset toastNotifications setting shows toasts', () => {
+  for (const settings of [{}, undefined]) {
+    const notifications = [];
+    const toasts = createInboxToasts({
+      settings: () => settings,
+      ui: { notify: (value) => { notifications.push(value); }, withdraw() {} },
+    }, () => {});
+    toasts.update(graph([]));
+    toasts.update(graph([req()]));
+    assert.equal(notifications.length, 1);
+  }
+});
