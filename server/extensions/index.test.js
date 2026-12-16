@@ -187,8 +187,8 @@ test('BUILTIN: every directory under builtin/ is registered', () => {
 // The real builtin set. Asserted by id so a stray extra manifest (which would
 // register tools and handlers on every install) is noticed, and so the
 // invariants below never quietly pass over an empty list.
-test('BUILTIN: the shipped set is exactly adversarial-review, checklist, jira, sounds, task-memory, themes and todos', () => {
-  assert.deepEqual(BUILTIN.map((e) => e.id).sort(), ['adversarial-review', 'checklist', 'jira', 'sounds', 'task-memory', 'themes', 'todos']);
+test('BUILTIN: the shipped set is exactly adversarial-review, checklist, jira, needsyou, sounds, task-memory, themes and todos', () => {
+  assert.deepEqual(BUILTIN.map((e) => e.id).sort(), ['adversarial-review', 'checklist', 'jira', 'needsyou', 'sounds', 'task-memory', 'themes', 'todos']);
 });
 
 const ownedBy = (id, xs) => xs.filter((x) => x.extId === id);
@@ -746,6 +746,20 @@ test('getExtensions() after priming returns builtins AND externals', async () =>
   assert.equal(extensionsPrimed(), false);
 });
 
+test('an installed copy of a builtin id gets no row and is reported as shadowed', async () => {
+  _resetExtensionsForTests();
+  const shadow = { id: 'fake', external: true, dir: '/tmp/fake', provenance: null, quarantine: 'Fake is built in now' };
+  const clash = { ...manifest({ tools: [], handlers: [], stores: {}, skills: [] }), id: 'fake', external: true, dir: '/tmp/fake2' };
+  for (const installed of [shadow, clash]) {
+    const primedOut = await primeExtensions({ cfg: {}, builtin: [manifest()], discover: async () => [installed] });
+    assert.deepEqual(primedOut.list.map((e) => [e.id, e.external, Boolean(e.quarantine)]), [['fake', false, false]]);
+    assert.equal(primedOut.list[0].enabled, true);
+    assert.deepEqual(primedOut.tools.map((t) => t.name), ['fake_tool']);
+    assert.deepEqual(primedOut.shadowed, [{ id: 'fake', dir: installed.dir, reason: installed.quarantine || 'an extension with this id is built in, so this installed copy is not loaded' }]);
+    _resetExtensionsForTests();
+  }
+});
+
 test('a bad BUILTIN quarantines too, and the good one beside it loads', () => {
   const out = loadExtensions({ cfg: {}, builtin: [manifest({ id: 'broken', label: '', tools: [], handlers: [], stores: {} }), manifest()] });
   assert.deepEqual(out.list.map((e) => [e.id, Boolean(e.quarantine), e.external]), [['broken', true, false], ['fake', false, false]]);
@@ -1060,6 +1074,9 @@ test('a list setting is accepted, maxItems only on a list, and hidden must be a 
   rejects(manifest({ settings: [{ ...LIST, maxItems: 501 }] }), /settings.hiddenChips.maxItems must not exceed 500/);
   rejects(manifest({ settings: [{ key: 'name', type: 'text', label: 'Name', maxItems: 3 }] }), /settings.name.maxItems is only valid on a list setting/);
   rejects(manifest({ settings: [{ ...LIST, hidden: 'yes' }] }), /settings.hiddenChips.hidden must be a boolean/);
+  assert.ok(validateManifest(manifest({ settings: [{ key: 'auto', type: 'toggle', label: 'Auto', onWhenUnset: true }] })));
+  rejects(manifest({ settings: [{ key: 'auto', type: 'toggle', label: 'Auto', onWhenUnset: 'yes' }] }), /settings.auto.onWhenUnset must be a boolean/);
+  rejects(manifest({ settings: [{ key: 'name', type: 'text', label: 'Name', onWhenUnset: true }] }), /settings.name.onWhenUnset is only valid on a toggle setting/);
 });
 
 test('a client-only capability is accepted in requires and rides the announcement', () => {

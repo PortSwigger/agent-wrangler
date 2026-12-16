@@ -178,6 +178,18 @@ show the image; agy's Chat does not yet, and agy sessions are not given the `sho
 Checklist tools come from the builtin **Per-session checklist** extension and are available only while
 it is enabled in **Settings → Extensions**. They can access only the calling session's list.
 
+## Requests for the human
+
+Provided by the builtin **Needs you** extension; the tools (and the `needs-you` skill) disappear when it is switched off in Settings → Extensions.
+
+| Tool | Purpose |
+| --- | --- |
+| `request_human_input` | Ask the human for one decision or action, with up to six options or up to four independent questions in one card. The answer arrives as a message starting `[Needs you]`. Refused for a session launched by another session, which asks its launcher instead. |
+| `list_my_human_requests` | List the caller's own requests: open, answered and recently closed, with any answer and its delivery state. |
+| `withdraw_human_request` | Close one of the caller's own requests that no longer needs the human, with a short reason. |
+
+A session in a Hive asks through Hive's own request tool instead: Hive hides `request_human_input` from its participants.
+
 ## Board TODOs
 
 Provided by the builtin `todos` extension; the tools (and the `archive-to-todo` skill) disappear when it is switched off in Settings → Extensions.

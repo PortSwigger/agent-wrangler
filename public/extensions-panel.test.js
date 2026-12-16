@@ -6,6 +6,7 @@ import {
   commitFocusedField, focusedFieldState, restoreFocusedField, MAX_TEXTAREA_LENGTH, BROWSE_NOTICE, normalizeRepoUrl, updatedAgoText, AUTO_UPDATE_WARNING, INSTALLS_OFF_NOTE,
 } from './extensions-panel.js';
 import { MAX_TEXTAREA_LENGTH as SERVER_MAX_TEXTAREA_LENGTH } from '../server/extensions/setting-constraints.js';
+import { SETTINGS as NEEDSYOU_SETTINGS } from '../server/extensions/builtin/needsyou/server/manifest.js';
 
 // A DOM stub rather than jsdom, matching how the rest of public/ stays DOM-free
 // (checklist-dom.test.js's). It records innerHTML writes so the "third-party
@@ -603,6 +604,36 @@ test('a toggle setting moves its own switch, and a second click sends the other 
     assert.ok(/\bon\b/.test(toggle.className));
     // Captured once, the second click would have re-sent the first's value.
     assert.deepEqual(seen.map((c) => c.value), [false, true]);
+  });
+});
+
+test('an onWhenUnset toggle draws On while unset and its first click stores false; a stored value wins', () => {
+  withDom(() => {
+    const def = { key: 'toasts', type: 'toggle', label: 'Toasts', onWhenUnset: true };
+    const switchFor = (settingValues, d = def) => {
+      const seen = [];
+      const wrap = extensionSettingRowsEl({ ...INSTALLED, settings: [d], settingValues }, { onSettingChange: (c) => seen.push(c) });
+      return { toggle: byClass(wrap, 'setting-toggle')[0], seen };
+    };
+    const unset = switchFor({});
+    assert.equal(unset.toggle.getAttribute('aria-checked'), 'true');
+    unset.toggle.fire('click');
+    assert.deepEqual(unset.seen.map((c) => c.value), [false]);
+    assert.equal(switchFor({ toasts: false }).toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(switchFor({ toasts: true }).toggle.getAttribute('aria-checked'), 'true');
+    assert.equal(switchFor({}, { ...def, onWhenUnset: undefined }).toggle.getAttribute('aria-checked'), 'false');
+  });
+});
+
+test('Needs you draws Toast notifications On while unset and its first click turns them off', () => {
+  withDom(() => {
+    const seen = [];
+    const wrap = extensionSettingRowsEl({ ...INSTALLED, id: 'needsyou', settings: NEEDSYOU_SETTINGS, settingValues: {} }, { onSettingChange: (c) => seen.push(c) });
+    const row = byClass(wrap, 'ext-setting-row').find((r) => r.dataset.key === 'toastNotifications');
+    const toggle = byClass(row, 'setting-toggle')[0];
+    assert.equal(toggle.getAttribute('aria-checked'), 'true');
+    toggle.fire('click');
+    assert.deepEqual(seen, [{ id: 'needsyou', key: 'toastNotifications', value: false }]);
   });
 });
 

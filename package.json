@@ -28,5 +28,8 @@
   },
   "engines": {
     "node": ">=26"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
   }
 }

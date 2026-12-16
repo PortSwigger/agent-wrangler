@@ -636,7 +636,7 @@ export function extensionSettingRowsEl(entry, { onSettingChange } = {}) {
     }
     if (def.type === 'toggle') {
       const actions = el('div', 'ext-row-actions');
-      let on = Boolean(current);
+      let on = current == null ? def.onWhenUnset === true : Boolean(current);
       const toggle = el('button', `setting-toggle${on ? ' on' : ''}`);
       toggle.type = 'button';
       toggle.setAttribute('role', 'switch');

@@ -197,6 +197,17 @@ test('an installed aw-codex-policy is quarantined without being imported, and ad
   assert.match(admitted.quarantine, /uninstall this extension/);
 });
 
+test('an installed needsyou is quarantined without being imported, and admitExternal refuses it', async () => {
+  const root = tempRoot();
+  writeExt(root, 'needsyou', { body: 'throw new Error("must not be imported");\n' });
+  const [found] = await discoverExternal({ dir: root, provenance: {} });
+  assert.equal(found.id, 'needsyou');
+  assert.match(found.quarantine, /Needs you is built in now/);
+  assert.match(found.quarantine, /your requests are kept/);
+  const admitted = admitExternal({ id: 'needsyou', requires: [] }, { id: 'needsyou', dir: root, external: true, provenance: null });
+  assert.equal(admitted.ok, false);
+});
+
 function writeGeneration(root, id, token) {
   const dir = path.join(root, '.generations', id, token);
   fs.mkdirSync(dir, { recursive: true });

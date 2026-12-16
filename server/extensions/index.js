@@ -18,6 +18,7 @@ import taskMemory from './builtin/task-memory/index.js';
 import jira from './builtin/jira/index.js';
 import sounds from './builtin/sounds/index.js';
 import themes from './builtin/themes/index.js';
+import needsyou from './builtin/needsyou/index.js';
 
 // The extensions API: one manifest per optional feature, gated as a unit by
 // `extensions.<id>` in config.json (config-store's extensionEnabled, defaulting
@@ -52,7 +53,7 @@ import themes from './builtin/themes/index.js';
 // client/styles, an optional `skills/<name>/SKILL.md`). Registering one is a
 // single import plus a row in this array — everything below already routes
 // through the loader's lists, and the invariants over the real set (index.test.js)
-// pick the new entry up without edits. `checklist`, `todos`, `adversarial-review`, `task-memory`, `jira`, `sounds` and `themes` are the shipped set. The directory name MUST equal the
+// pick the new entry up without edits. `checklist`, `todos`, `adversarial-review`, `task-memory`, `jira`, `sounds`, `themes` and `needsyou` are the shipped set. The directory name MUST equal the
 // manifest id, the same rule an installed extension is held to (external.js).
 export const BUILTIN = [
   checklist,
@@ -62,6 +63,7 @@ export const BUILTIN = [
   jira,
   sounds,
   themes,
+  needsyou,
 ];
 
 // Every graph key rebuildOnce (server/index.js) sets itself. A contributor
@@ -1277,9 +1279,16 @@ export async function primeExtensions({ discover, ...opts } = {}) {
   // not need to think about this line.
   const { discoverExternal } = await import('./external.js');
   const external = await (discover || discoverExternal)();
+  // An installed copy of a builtin's id gets no row: the settings panel keys
+  // every row by id, so a second one could be neither selected nor uninstalled.
+  // server/index.js logs it instead.
+  const builtin = opts.builtin || BUILTIN;
+  const builtinIds = new Set(builtin.map((e) => e?.id));
   // Builtins FIRST so every first-come name check resolves a tie in their
   // favour and the EXTERNAL entry is the one quarantined.
-  memo = loadExtensions({ ...opts, builtin: [...(opts.builtin || BUILTIN), ...external] });
+  memo = loadExtensions({ ...opts, builtin: [...builtin, ...external.filter((e) => !builtinIds.has(e.id))] });
+  memo.shadowed = external.filter((e) => builtinIds.has(e.id))
+    .map((e) => ({ id: e.id, dir: e.dir ?? null, reason: e.quarantine || 'an extension with this id is built in, so this installed copy is not loaded' }));
   primed = true;
   return memo;
 }

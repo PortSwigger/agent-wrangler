@@ -120,7 +120,27 @@ update from and cannot be uninstalled.
 | **Jira** | The `jira` link type and its board chip: agents attach a Jira issue to a session or task with `set_links`, and the chip links to the issue. See [Board and sessions](board-and-sessions.md#organise-work-with-tasks). Off, stored Jira links are kept (and survive `set_links`) but draw no chip and no new ones can be set. | **Jira base URL**: what a bare issue key is appended to, e.g. `https://yourcompany.atlassian.net/browse/`. Empty uses `AW_JIRA_BASE_URL` if set; a bare key otherwise renders without a link. The old `jiraBaseUrl` config value, or `AW_JIRA_BASE_URL`, is copied into it at boot. |
 | **Sounds** | Browser audio cues when sessions finish or need attention. Focus mode silences other tasks. | Extension enablement controls playback. Audio-file uploads for each cue (up to 1 MB each), preview and reset to built-in tones are shared across browsers. |
 | **Themes** | The Cyberpunk, Dolphin, Pink, Pixel Cats and Wrangler themes in Settings › Appearance. On by default. Off, a browser that had one of them chosen shows Dark until it is back on. | One switch per theme, drawn as the theme picker's buttons: a highlighted theme is offered in the picker, and clicking it turns it off or on. Every theme is on until switched off. |
+| **Needs you** | The **Needs you** view: one item for each session blocked on you (a permission prompt, a sign-in, a trust dialog) and for each decision an agent raises with `request_human_input`. Answers go straight back to the session. Also the `needs-you` skill and three MCP tools; see [Agent tools](agent-tools.md#requests-for-the-human). On by default. | **Include API errors**, **Open requests per session** (default 5), **Keep resolved items** (days, default 7) and **Toast notifications** (on unless turned off). |
 | **Adversarial PR review** | The `adversarial-pr-review` skill and its reviewer's `adversarial_review_process` tool. See [Reviews and pull requests](reviews-and-prs.md#ask-for-an-adversarial-pr-review). | **Review process**: what the reviewer checks and how. Empty uses the built-in process; anything written replaces it. |
+
+### Needs you, formerly installed separately
+
+Needs you used to be installed from its own repository. It keeps the same id, `needsyou`, so its on/off
+switch and settings carry over.
+
+Its requests now live in its own folder, `~/.agent-wrangler/needsyou/inbox.json`, so the built-in
+one starts with an empty list. The installed copy's `~/.agent-wrangler/inbox.json` is left where it
+is and not read; delete it when you no longer need it.
+
+The built-in one always wins. An installed copy is no longer loaded and has no row in the
+Extensions tab, and Agent Wrangler refuses to install it again. Each start logs where it is, until
+you delete it:
+
+```sh
+rm -rf ~/.agent-wrangler/extensions/.generations/needsyou ~/.agent-wrangler/extensions/needsyou
+```
+
+Deleting it doesn't touch any requests, which are outside both folders.
 
 ### Sound cues
 
@@ -193,7 +213,7 @@ Supported manifest contributions are:
 | Periodic work | `sweeps` |
 | Runtimes | `runtimes`: where a session's agent runs, offered in the dispatch dialog's Runtime select and `spawn_session`. See [Runtimes](#runtimes) |
 | Agent skills | `skills/<name>/SKILL.md` plus the manifest's `skills` list |
-| Extension settings | `settings` (`text`, `textarea`, `number`, `toggle`, `select`, `list`), read through `host.settings` |
+| Extension settings | `settings` (`text`, `textarea`, `number`, `toggle`, `select`, `list`), read through `host.settings`. A toggle whose fallback is on declares `onWhenUnset: true` so Settings draws it On while unset |
 | Browser UI | `board: { client, styles }` beside `boardApi`, and slots from `public/slots.js` (for example `task.button`, an icon button on each task tile's title bar). See [Deck and board halves](#deck-and-board-halves) |
 | Themes | `board: { themes }`: a directory of `<id>/theme.json` + assets, offered in Settings › Appearance. See [Themes](#themes) |
 | Core access | `requires`, served through the versioned host API in `server/host-api/` |
@@ -1152,7 +1172,10 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   equal by its test). The value is stored verbatim, untrimmed.
   There is no `default` on a def (an unset setting reads
   `undefined` and the extension supplies its own fallback, which is also what lets
-  one be deliberately inert until configured) and no `secret` type (a masked input
+  one be deliberately inert until configured). A toggle whose fallback is on
+  declares `onWhenUnset: true` (2.8.0), which only changes how the panel draws it:
+  On while nothing is stored, so the first click stores `false`. An older board
+  draws it Off, so a manifest needs no range change. There is no `secret` type (a masked input
   round-tripping through config.json in plaintext would imply a protection that
   does not exist). Keys are namespaced by extension id, so they claim nothing in
   `_reg` and stage nothing — the only contribution on a list entry that does
@@ -1431,7 +1454,14 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   with one there (`codexPolicyAllowsAddDirs`). The picker was the `aw-codex-policy`
   extension before it was built in: an installed copy is quarantined at
   discovery and refused at install (`FOLDED_INTO_CORE`, `extensions/external.js`)
-  so its hooks never double up with core's. **`hideTool` is the one surface that shapes tools an
+  so its hooks never double up with core's. `needsyou` is folded in the same way,
+  but kept its id, so its installed copy shares an id with a builtin. The settings
+  panel keys every row by id, so a second row could be neither selected nor
+  uninstalled. `primeExtensions` therefore leaves any installed copy of a
+  builtin's id out of the list entirely, records it on `ext.shadowed`, and
+  `server/index.js` logs it at each boot while its directory exists. `ext-install`
+  refuses an id a builtin owns, or one in `FOLDED_INTO_CORE`, straight after reading
+  its declaration, and `ext-consent` checks again before writing anything. **`hideTool` is the one surface that shapes tools an
   extension does NOT own, and it is a VETO that fails OPEN** — `buildMcpServer`
   filters `activeTools()` per request through `deps.ext.hideTool`, a throwing
   filter hides nothing and is logged, because this is a UX narrowing over an

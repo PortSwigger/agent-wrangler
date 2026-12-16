@@ -212,6 +212,9 @@ function quarantinedBuiltinIds() {
 for (const e of ext.list) {
   if (e.quarantine) log(`[agent-wrangler] extension ${e.id} quarantined (${e.external ? 'installed' : 'builtin'}): ${e.quarantine}`);
 }
+for (const s of ext.shadowed || []) {
+  if (s.dir && fs.existsSync(s.dir)) log(`[agent-wrangler] extension ${s.id}: ${s.reason} (${s.dir})`);
+}
 // One event line per quarantine (a state change a human would ask about
 // afterwards), then the entry's contributions are unregistered by id. The
 // deactivate first is what a LIVE quarantine (an enable that failed) needs:
