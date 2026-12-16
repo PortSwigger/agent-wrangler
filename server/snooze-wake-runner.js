@@ -3,6 +3,7 @@ import { sendText as defaultSendText } from './tmux-scraper.js';
 import { descendantIdsOf } from './control/handlers/archive.js';
 import { retryRetryable } from './wake-retry.js';
 import { adapterFor } from './agents/index.js';
+import { waitForComposerReady as defaultWaitForComposerReady, ensureSubmitted as defaultEnsureSubmitted } from './pane-ready.js';
 
 // Automated snooze wake. A snooze that has ELAPSED (until <= now) AND carries a
 // non-empty comment auto-wakes: the note is delivered auto-submitted and the snooze
@@ -30,8 +31,9 @@ export function dueCommentedSnoozes(entries, now) {
 // the note is auto-submitted:
 //   - LIVE (tmux alive): sendText (paste + Enter) into the pane.
 //   - DORMANT (mapping entry, no live tmux): resume with the comment as the
-//     `-- <prompt>` intent so it auto-runs unattended, no paste race against a
-//     booting agent. Contrast Part C2's MANUAL WS-resume, which prefills WITHOUT
+//     `-- <prompt>` intent so it auto-runs unattended. Where the intent is not carried
+//     (an agent whose resume takes no prompt, such as Codex, or a resume joined to one
+//     already in flight) the note is pasted into the woken pane instead. Contrast Part C2's MANUAL WS-resume, which prefills WITHOUT
 //     Enter and passes NO intent — the two dormant-wake paths are distinct on purpose.
 //   - GONE (entry forgotten, or its snooze cleared/changed since the due-scan): skip.
 //     (Archived sessions keep their entry but are excluded upstream by
@@ -79,9 +81,9 @@ export async function wakeCommentedSnooze(sessionId, deps) {
   // transcript lives under ~/.claude, so the conversation still resumes.
   const dir = await wakeDir(entry, sessionId);
   // Already CLAIMED above (clearSnooze before either branch) — deliver via the resume
-  // intent so it auto-runs unattended.
+  // intent so it auto-runs unattended, or paste it where the intent is not carried.
   try {
-    await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
+    await resumeWithNote(sessionId, dir, comment, sessionManager.entryFor(sessionId) ?? entry, deps);
   } catch (err) {
     if (err?.retryable !== true) throw err;
     // A retryable refusal is retried in the background so the serial sweep is not
@@ -114,13 +116,28 @@ async function retryClaimedSnooze(sessionId, comment, deps) {
     await sendText(woken, comment, socketFor(sessionId));
     return 'live';
   }
-  const carried = !sessionManager.isResuming?.(sessionId) && adapterFor(fresh.agent).resumeCarriesIntent;
-  const res = await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
-  if (!carried) {
-    const tmux = res?.tmux ?? tmuxFor(sessionId);
-    if (tmux) await sendText(tmux, comment, socketFor(sessionId));
-  }
+  await resumeWithNote(sessionId, dir, comment, fresh, deps);
   return 'dormant';
+}
+
+async function resumeWithNote(sessionId, dir, comment, entry, deps) {
+  const { sessionManager, tmuxFor, socketFor } = deps;
+  const sendText = deps.sendText ?? defaultSendText;
+  const carried = !sessionManager.isResuming?.(sessionId) && adapterFor(entry.agent).resumeCarriesIntent;
+  const res = await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
+  if (carried) return;
+  const tmux = res?.tmux ?? tmuxFor(sessionId);
+  if (!tmux) throw new Error('Session resumed but produced no live pane to deliver the snooze note into.');
+  const socket = socketFor(sessionId);
+  const waitForComposerReady = deps.waitForComposerReady ?? defaultWaitForComposerReady;
+  const ensureSubmitted = deps.ensureSubmitted ?? defaultEnsureSubmitted;
+  if (!await waitForComposerReady(tmux, socket, entry.agent)) {
+    throw new Error('Woke the session but its terminal input is not ready, so the snooze note was not sent.');
+  }
+  await sendText(tmux, comment, socket);
+  if (!await ensureSubmitted(tmux, socket, { text: comment, agent: entry.agent })) {
+    throw new Error('Woke the session but could not confirm the snooze note started a turn.');
+  }
 }
 
 // The tick: wake every due commented snooze, isolating failures so one bad wake can't

@@ -26,7 +26,7 @@ test('dueCommentedSnoozes: an archived session is never a wake candidate (archiv
 });
 
 function deps(overrides = {}) {
-  const calls = { sendText: [], resume: [], clear: [] };
+  const calls = { sendText: [], resume: [], clear: [], ready: [], submitted: [] };
   const entry = overrides.entry ?? { snooze: { until: NOW - 1, comment: 'the note' }, cwd: os.tmpdir() };
   return {
     calls,
@@ -35,6 +35,8 @@ function deps(overrides = {}) {
     tmuxFor: overrides.tmuxFor ?? (() => null),
     socketFor: () => 'sockA',
     sendText: async (name, text, socket) => { calls.sendText.push({ name, text, socket }); },
+    waitForComposerReady: async (name, socket, agent) => { calls.ready.push({ name, socket, agent }); return overrides.ready ?? true; },
+    ensureSubmitted: async (name, socket, opts) => { calls.submitted.push({ name, socket, ...opts }); return overrides.submitted ?? true; },
     sessionManager: {
       entryFor: () => entry,
       resume: async (sid, dir, opts) => { calls.resume.push({ sid, dir, opts }); delete entry.snooze; return { tmux: 'cc_new' }; },
@@ -348,3 +350,50 @@ for (const [agent, joining, pasted] of [['claude', false, false], ['codex', fals
     assert.deepEqual(d.calls.sendText, pasted ? [{ name: 'cc_new', text: 'the note', socket: 'sockA' }] : []);
   });
 }
+
+for (const [agent, joining, pasted] of [['claude', false, false], ['codex', false, true], ['claude', true, true]]) {
+  test(`wake (dormant): a first ${agent} resume (joining=${joining}) delivers the note exactly once`, async () => {
+    const d = deps({ tmuxFor: () => null });
+    d.entry.agent = agent;
+    d.sessionManager.isResuming = () => joining;
+    assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'dormant');
+    assert.equal(d.calls.resume.length, 1);
+    assert.deepEqual(d.calls.resume[0].opts, { intent: 'the note', reason: 'snooze-wake' });
+    assert.deepEqual(d.calls.sendText, pasted ? [{ name: 'cc_new', text: 'the note', socket: 'sockA' }] : []);
+    assert.deepEqual(d.calls.ready, pasted ? [{ name: 'cc_new', socket: 'sockA', agent }] : []);
+    assert.deepEqual(d.calls.submitted, pasted ? [{ name: 'cc_new', socket: 'sockA', text: 'the note', agent }] : []);
+  });
+}
+
+test('wake (dormant): a codex pane whose composer never becomes ready is not pasted into and the failure is thrown', async () => {
+  const d = deps({ tmuxFor: () => null, ready: false });
+  d.entry.agent = 'codex';
+  await assert.rejects(wakeCommentedSnooze('S1', d), /not ready/);
+  assert.equal(d.calls.resume.length, 1);
+  assert.deepEqual(d.calls.sendText, []);
+});
+
+test('wake (dormant): a codex note that never starts a turn is surfaced, never re-pasted', async () => {
+  const d = deps({ tmuxFor: () => null, submitted: false });
+  d.entry.agent = 'codex';
+  await assert.rejects(wakeCommentedSnooze('S1', d), /could not confirm/);
+  assert.equal(d.calls.sendText.length, 1);
+});
+
+test('wake (dormant): a codex resume that leaves no live pane is surfaced, not reported woken', async () => {
+  const d = deps({ tmuxFor: () => null });
+  d.entry.agent = 'codex';
+  d.sessionManager.resume = async () => ({});
+  await assert.rejects(wakeCommentedSnooze('S1', d), /no live pane/);
+});
+
+test('wake (dormant): a codex wake refused then retried pastes the note once, not on the refused attempt too', async () => {
+  const d = retryingDeps({ refusals: 1 });
+  d.entry.agent = 'codex';
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  assert.deepEqual(d.calls.sendText, []);
+  await d.done;
+  assert.equal(d.attempts, 2);
+  assert.equal(d.calls.resume.length, 1);
+  assert.deepEqual(d.calls.sendText, [{ name: 'cc_new', text: 'the note', socket: 'sockA' }]);
+});
