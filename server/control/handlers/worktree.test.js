@@ -31,6 +31,28 @@ function ctx(worktree) {
   };
 }
 
+test('worktree-remove: asks for the rest of the devcontainer once the folder is gone, without waiting for it', async () => {
+  const repo = tempRepo();
+  const wt = await createWorktree({ cwd: repo, branch: 'reap', auto: false });
+  const c = ctx({ path: wt.path, branch: 'reap', repoRoot: repo });
+  const reaps = [];
+  // Never settles: a reply that waited on Docker would hang this test.
+  c.reapDevcontainers = () => { reaps.push(fs.existsSync(wt.path)); return new Promise(() => {}); };
+  await worktreeRemoveHandler.handler({ type: 'worktree-remove', sessionId: 'S1' }, c);
+  assert.deepEqual(reaps, [false], 'asked once, after the folder was deleted');
+  assert.equal(c.sent[0].type, 'worktree-removed');
+});
+
+test('worktree-remove: a removal that fails asks for nothing', async () => {
+  const c = ctx({ path: '/nonexistent-parent/wt', branch: 'x', repoRoot: '/nonexistent-repo' });
+  let reaps = 0;
+  c.reapDevcontainers = () => { reaps++; };
+  c.removeWorktreeContainers = async () => { throw new Error('boom'); };
+  await worktreeRemoveHandler.handler({ type: 'worktree-remove', sessionId: 'S1' }, c);
+  assert.equal(c.sent[0].type, 'error');
+  assert.equal(reaps, 0);
+});
+
 test('worktree-remove: tears down the worktree\'s containers before removing its folder', async () => {
   const repo = tempRepo();
   const wt = await createWorktree({ cwd: repo, branch: 'dc', auto: false });
