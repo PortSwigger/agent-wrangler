@@ -3382,6 +3382,8 @@ main.diff-fullscreen .diff-filelist-handle { display: block; }
   color: var(--fg-muted); font-size: 0.74em; line-height: 1.6;
 }
 .chat-attachment-label::before { content: "\1F5BC"; margin-right: 4px; opacity: 0.75; }
+.chat-attachment-label.text-file::before { content: "\1F4C4"; }
+.paste-failure { color: var(--red-fg); white-space: normal; }
 .chat-attachment-drop {
   border: 0; background: none; cursor: pointer; padding: 0 3px;
   color: var(--fg-subtle); font-size: 1.15em; line-height: 1;

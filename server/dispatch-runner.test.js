@@ -230,3 +230,20 @@ test('schedule creator is trusted only from runner dependencies and kept separat
   assert.equal(board.calls.dispatch[0].spawnedBy, undefined);
   assert.equal(board.calls.dispatch[0].scheduledBy, undefined);
 });
+
+test('a file-only first prompt names a readable text file without pasting it as an image', async () => {
+  const fs = await import('node:fs');
+  const { pasteImageHandler } = await import('./control/handlers/paste-image.js');
+  const text = '\t'.repeat(8000);
+  let upload;
+  await pasteImageHandler.handler({ staged: true, mime: 'text/plain', dataBase64: btoa(text) }, { reply: (r) => { upload = r; } });
+  const delivered = [];
+  const d = deps({ deliverFirstPrompt: (prompt) => delivered.push(prompt) });
+  const opts = { cwd: '/repo', intent: '', imageNames: [upload.name] };
+  await runDispatch(opts, d);
+  assert.equal(d.calls.dispatch[0].deferIntent, true);
+  assert.deepEqual(delivered[0].imagePaths, []);
+  assert.equal(fs.readFileSync(delivered[0].text.split('file: ')[1], 'utf8'), text);
+  await assert.rejects(runDispatch(opts, d), /missing/);
+  assert.equal(delivered.length, 1);
+});

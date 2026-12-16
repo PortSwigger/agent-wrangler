@@ -284,3 +284,19 @@ test('scroll, resize and a broken preview image hide the preview; the listeners 
   preview().children[0].fire('error');
   assert.equal(preview(), undefined);
 });
+
+test('a large paste cannot bypass the first prompt attachment limit or replace the draft', async () => {
+  const { ii, input, sent, listEl } = setup();
+  input.value = 'draft';
+  ii.adopt(Array.from({ length: 8 }, (_, i) => `paste-${i}-abcd.png`));
+  const e = paste([], { 'text/plain': 'x'.repeat(8000) });
+  input.fire('paste', e);
+  await tick();
+  assert.ok(e.prevented);
+  assert.equal(input.value, 'draft');
+  assert.equal(sent.length, 0);
+  assert.ok(ii.failed());
+  listEl.children[0].fire('click');
+  assert.equal(ii.failed(), false);
+  assert.equal(ii.names().length, 8);
+});

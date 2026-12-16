@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,6 +59,15 @@ function sniff(buf) {
     && /^(?:heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1)$/.test(buf.subarray(8, 12).toString('latin1'))) return 'heic';
   if (buf.length >= 4 && (buf.subarray(0, 4).equals(Buffer.from([0x49, 0x49, 0x2a, 0x00])) || buf.subarray(0, 4).equals(Buffer.from([0x4d, 0x4d, 0x00, 0x2a])))) return 'tiff';
   return null;
+}
+
+export function decodeTextPaste({ dataBase64 }) {
+  if (typeof dataBase64 !== 'string' || !dataBase64) return { error: 'The pasted text was empty.' };
+  if (dataBase64.length > Math.ceil(MAX_PASTE_BYTES / 3) * 4) return { error: 'That paste is over 10 MB.' };
+  const bytes = Buffer.from(dataBase64, 'base64');
+  if (bytes.length > MAX_PASTE_BYTES) return { error: 'That paste is over 10 MB.' };
+  if (bytes.toString('base64') !== dataBase64 || !isUtf8(bytes)) return { error: 'Invalid UTF-8 text upload.' };
+  return { bytes, ext: 'txt' };
 }
 
 // Returns { bytes, ext }, { bytes, ext, convert: true } for a HEIC/TIFF the caller
@@ -137,6 +147,11 @@ export function isPasteFileName(name) {
   return typeof name === 'string' && PASTE_NAME_RE.test(name);
 }
 
+// Keep the extension image API image-only.
+export function isAttachmentName(name) {
+  return isPasteFileName(name) || (typeof name === 'string' && /^paste-\d{1,20}-[a-f0-9]{4,32}\.txt$/.test(name));
+}
+
 // A mis-paste is cheap to undo, so the cap is about bounding one submit, not
 // policing the human. Matches the client's own per-paste cap.
 export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
@@ -156,7 +171,7 @@ export function prunePastes(dir, { now, readdirSync, statSync, rmSync, ttlMs = P
   for (const name of names) {
     // Scoped to our own filenames so a file a human dropped in this folder is
     // never deleted by us.
-    if (!/^paste-\d+-[a-z0-9]+\.(?:png|jpg|gif|webp)$/.test(name)) continue;
+    if (!/^paste-\d+-[a-z0-9]+\.(?:png|jpg|gif|webp|txt)$/.test(name)) continue;
     const full = path.join(dir, name);
     try {
       if (now - statSync(full).mtimeMs <= ttlMs) continue;

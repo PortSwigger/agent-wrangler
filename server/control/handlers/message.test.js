@@ -97,3 +97,20 @@ test('message: delivery exception is reported as unknown rather than rejected', 
   await messageHandler.handler({ sessionId: 'CARD1', text: 'hi', requestId: 'req-4' }, c);
   assert.deepEqual(c.calls.reply, [{ type: 'message-result', requestId: 'req-4', sessionId: 'CARD1', ok: false, outcome: 'unknown', error: 'tmux connection lost' }]);
 });
+
+test('chat delivers a readable UTF-8 file with instructions and refuses a missing attachment', async () => {
+  const { pasteImageHandler } = await import('./paste-image.js');
+  const c = ctx({ live: { CARD1: { tmux: 'cc_one' } }, entries: { CARD1: { agent: 'codex' } } });
+  const text = '\r\n  ' + 'résumé 🐝'.repeat(1200) + ' \t\n';
+  await pasteImageHandler.handler({ sessionId: 'CARD1', mime: 'text/plain', dataBase64: Buffer.from(text).toString('base64') }, c);
+  const file = c.calls.reply[0];
+  assert.match(file.name, /\.txt$/);
+  const msg = { sessionId: 'CARD1', text: 'Summarize', imageNames: [file.name], requestId: 'msg' };
+  await messageHandler.handler(msg, c);
+  assert.equal(c.calls.sent[0].text, 'Summarize\nRead the attached text file: ' + file.path);
+  assert.equal(fs.readFileSync(file.path, 'utf8'), text);
+  fs.unlinkSync(file.path);
+  await messageHandler.handler(msg, c);
+  assert.equal(c.calls.sent.length, 1);
+  assert.equal(c.calls.reply.at(-1).ok, false);
+});

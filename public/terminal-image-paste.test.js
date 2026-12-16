@@ -81,3 +81,21 @@ test('detach removes every listener', () => {
   detach();
   assert.equal(el.listeners.length, 0);
 });
+
+test('a long agent terminal paste sends only a file upload for insertion at the cursor', async () => {
+  const sent = [];
+  const tp = createTerminalImagePaste({ send: (m) => { sent.push(m); return true; }, toast: assert.fail });
+  const el = fakeEl();
+  const detach = tp.attach(el, { sessionId: 'S1', pasteText: assert.fail });
+  const text = ' '.repeat(8000);
+  const e = pasteEvent({ 'text/plain': text });
+  el.fire('paste', e);
+  assert.ok(e.prevented && e.stopped);
+  await tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].intoPane, true);
+  assert.equal(sent[0].mime, 'text/plain');
+  assert.equal(atob(sent[0].dataBase64), text);
+  tp.onResult({ token: sent[0].token, ok: true });
+  detach();
+});

@@ -224,6 +224,7 @@
           <div id="chat-attachments" class="chat-attachments" hidden></div>
           <div class="chat-box">
             <textarea id="chat-input" rows="1" placeholder="Send a prompt…"></textarea>
+            <button type="button" id="chat-paste" class="ghost">Paste</button>
             <button type="button" id="chat-stop" class="chat-stop" hidden>Stop</button>
             <button type="button" id="chat-send" class="chat-send">Send</button>
           </div>
@@ -323,6 +324,7 @@
       </div>
       <div class="intent-label-row">
         <label id="m-intent-label" for="m-intent">Intent / first prompt</label>
+        <button type="button" id="m-intent-paste" class="ghost intent-copy-btn">Paste</button>
         <button type="button" id="m-intent-copy" class="ghost intent-copy-btn" title="Copy the prompt to the clipboard">Copy prompt</button>
       </div>
       <textarea id="m-intent" rows="12" placeholder="What should the agent work on?"></textarea>

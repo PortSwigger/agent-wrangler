@@ -2,7 +2,7 @@ import { launchTargetError } from './agents/index.js';
 import { autoCompactTokensError } from './session-manager.js';
 import { workflowLaunchPrompt } from './workflow.js';
 import { slugFromIntent } from './worktree.js';
-import { claimStagedPastes } from './paste-store.js';
+import { attachmentPrompt, claimStagedPastes } from './paste-store.js';
 import { deliverFirstPrompt } from './pane-ready.js';
 
 // Moved to pane-ready.js, where session-manager can reach it too.
@@ -90,10 +90,10 @@ export async function runDispatch(opts, { sessionManager, taskStore, deliverFirs
   let firstPrompt;
   if (withImages) {
     const agent = opts.agent ?? 'claude';
-    const imagePaths = claimStagedPastes(sessionId, agent, imageNames);
+    const prompt = attachmentPrompt(intent, imageNames, claimStagedPastes(sessionId, agent, imageNames));
     // Not awaited: the dialog closes on the dispatch ack, and the TUI can take
     // seconds to boot. Returned so a test can wait for it.
-    firstPrompt = deliver({ tmux, socket: sessionManager.entryFor(sessionId)?.socket ?? '', agent, text: intent, imagePaths });
+    firstPrompt = deliver({ tmux, socket: sessionManager.entryFor(sessionId)?.socket ?? '', agent, ...prompt });
   }
   // Optional task targeting: assign is a no-op if the task was deleted between
   // saving and firing, so the session just falls back to Ad hoc.

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './data-dir.js';
 import { lastLaunchContext } from './launch-context.js';
-import { isPasteFileName, MAX_ATTACHMENTS_PER_MESSAGE } from './paste-image.js';
+import { isAttachmentName, isPasteFileName, MAX_ATTACHMENTS_PER_MESSAGE } from './paste-image.js';
 
 // Where a session's pasted images live, and — separately — which form of that
 // path the AGENT is handed. Shared by the upload handler and the message handler
@@ -41,6 +41,17 @@ export function pasteDirs(sessionId, _agent) {
   return { realDir: own, agentDir: own };
 }
 
+// Text paths belong in the prompt, never in the TUI's image paste loop.
+// Preserve best-effort image-only sends, but never submit an incomplete
+// prompt containing a text paste (including an expired draft or a ninth file).
+export function attachmentPrompt(text, names, paths) {
+  const imagePaths = paths.filter((p) => !p.endsWith('.txt'));
+  if (!Array.isArray(names) || !names.some((n) => typeof n === 'string' && n.endsWith('.txt'))) return { text, imagePaths };
+  if (paths.length !== names.length) throw new Error('An attachment is missing. Paste it again before sending.');
+  const files = paths.filter((p) => p.endsWith('.txt')).map((p) => 'Read the attached text file: ' + p);
+  return { text: [text, ...files].filter(Boolean).join('\n'), imagePaths };
+}
+
 // Client-supplied names → agent-facing absolute paths. Every name is shape-checked
 // (isPasteFileName) and then required to EXIST in this session's own pastes dir, so
 // a frame cannot name another session's file, escape the folder, or make the agent
@@ -52,9 +63,9 @@ export function resolvePasteNames(sessionId, agent, names) {
   const { realDir, agentDir } = pasteDirs(sessionId, agent);
   const out = [];
   for (const name of names.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
-    if (!isPasteFileName(name)) continue;
+    if (!isAttachmentName(name)) continue;
     try {
-      if (!fs.statSync(path.join(realDir, name)).isFile()) continue;
+      if (!fs.lstatSync(path.join(realDir, name)).isFile()) continue;
     } catch { continue; }
     out.push(path.join(agentDir, name));
   }
@@ -78,10 +89,10 @@ export function claimStagedPastes(sessionId, agent, names) {
   const { realDir, agentDir } = pasteDirs(sessionId, agent);
   const out = [];
   for (const name of names.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
-    if (!isPasteFileName(name)) continue;
+    if (!isAttachmentName(name)) continue;
     const from = path.join(STAGED_PASTES_DIR, name);
     try {
-      if (!fs.statSync(from).isFile()) continue;
+      if (!fs.lstatSync(from).isFile()) continue;
       fs.mkdirSync(realDir, { recursive: true });
       try { fs.renameSync(from, path.join(realDir, name)); }
       catch (err) {

@@ -351,6 +351,12 @@ tool at launch (the `show-image` skill), so you can ask "show me a screenshot of
 changed" and the picture lands in Chat. agy's Chat does not show tool images yet, so agy sessions are
 not told about it.
 
+In Chat and the new-session prompt, pasting 8,000 characters or more attaches a UTF-8
+`.txt` file and leaves your draft untouched. The **Paste** button works the same way.
+Remove the file with × or send it alone or with instructions. Local sessions accept up to
+eight attachments per prompt and 10 MB per paste. In the agent terminal, a large paste
+inserts the file path at the cursor. Shell terminals still paste the text directly.
+
 Paste or drop an image into the Chat composer, the agent terminal, or the new-session dialog's
 **Intent / first prompt** box (local launches; the session starts and then receives the images with
 its first prompt): screenshots, Copy Image from a

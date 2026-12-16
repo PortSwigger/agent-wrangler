@@ -128,3 +128,19 @@ test('bytesToBase64 matches Buffer across the chunk boundary', () => {
   const bytes = new Uint8Array(0x8000 * 2 + 17).map((_, i) => i * 31);
   assert.equal(bytesToBase64(bytes), Buffer.from(bytes).toString('base64'));
 });
+
+test('plain text attaches at 8,000 characters or when it exceeds the space after selection replacement', async () => {
+  const { pasteSources } = await import('./clipboard-images.js');
+  const paste = (text, input) => pasteSources(dt({ data: { 'text/plain': text } }), input);
+  assert.equal(paste('x'.repeat(7999)).sources.length, 0);
+  const text = ' \t' + 'é'.repeat(7996) + '\r\n';
+  const result = paste(text);
+  assert.equal(result.text, '');
+  const frame = await sourceToFrame(result.sources[0]);
+  assert.equal(frame.mime, 'text/plain');
+  assert.equal(Buffer.from(frame.dataBase64, 'base64').toString(), text);
+  const input = { maxLength: 10, value: '123456789', selectionStart: 2, selectionEnd: 5 };
+  assert.equal(paste('1234', input).sources.length, 0);
+  assert.equal(paste('12345', input).sources[0].text, '12345');
+  await assert.rejects(sourceToFrame(paste('€'.repeat(4 * 1024 * 1024)).sources[0]), /10 MB/);
+});
