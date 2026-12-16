@@ -348,3 +348,26 @@ for (const [agent, joining, pasted] of [['claude', false, false], ['codex', fals
     assert.deepEqual(d.calls.sendText, pasted ? [{ name: 'cc_new', text: 'the note', socket: 'sockA' }] : []);
   });
 }
+
+for (const [agent, joining, pasted] of [['claude', false, false], ['codex', false, true], ['claude', true, true]]) {
+  test(`wake (dormant): a first ${agent} resume (joining=${joining}) delivers the note exactly once`, async () => {
+    const d = deps({ tmuxFor: () => null });
+    d.entry.agent = agent;
+    d.sessionManager.isResuming = () => joining;
+    assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'dormant');
+    assert.equal(d.calls.resume.length, 1);
+    assert.deepEqual(d.calls.resume[0].opts, { intent: 'the note', reason: 'snooze-wake' });
+    assert.deepEqual(d.calls.sendText, pasted ? [{ name: 'cc_new', text: 'the note', socket: 'sockA' }] : []);
+  });
+}
+
+test('wake (dormant): a codex wake refused then retried pastes the note once, not on the refused attempt too', async () => {
+  const d = retryingDeps({ refusals: 1 });
+  d.entry.agent = 'codex';
+  assert.equal((await wakeCommentedSnooze('S1', d)).mode, 'retrying');
+  assert.deepEqual(d.calls.sendText, []);
+  await d.done;
+  assert.equal(d.attempts, 2);
+  assert.equal(d.calls.resume.length, 1);
+  assert.deepEqual(d.calls.sendText, [{ name: 'cc_new', text: 'the note', socket: 'sockA' }]);
+});
