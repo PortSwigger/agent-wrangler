@@ -143,6 +143,11 @@ export async function browserToPng(blob) {
 // One source → one upload frame, or a thrown Error whose message is shown to the
 // human as is. `fetchImpl` and `toPng` are seams for the tests.
 export async function sourceToFrame(source, { fetchImpl = globalThis.fetch, toPng = browserToPng } = {}) {
+  if (source.kind === 'text') {
+    const blob = new Blob([source.text]);
+    if (blob.size > 10 * 1024 * 1024) throw new Error('That paste exceeds the 10 MB upload limit.');
+    return blobToFrame(blob, 'text/plain');
+  }
   let blob;
   let mime;
   if (source.kind === 'file') {
@@ -168,4 +173,47 @@ export async function sourceToFrame(source, { fetchImpl = globalThis.fetch, toPn
   if (png) return blobToFrame(png, 'image/png');
   if (SERVER_CONVERTS.has(mime)) return blobToFrame(blob, mime);
   throw new Error('That image format cannot be pasted — PNG, JPEG, GIF, WebP, HEIC, TIFF and BMP can.');
+}
+
+// A text attachment uses the same upload and per-message budget as images.
+// Count the selected range as free space, just as native paste does.
+export const MAX_ATTACHMENTS = 8;
+export function pasteSources(dt, input) {
+  const result = imageSources(dt);
+  if (result.sources.length || dt?.files?.length || Array.from(dt?.items || []).some((it) => it.kind === 'file')) return result;
+  const { text } = result;
+  const remaining = input?.maxLength >= 0
+    ? input.maxLength - input.value.length + input.selectionEnd - input.selectionStart
+    : Infinity;
+  if (text && (text.length >= 8000 || text.length > remaining)) {
+    return { sources: [{ kind: 'text', text }], text: '' };
+  }
+  return result;
+}
+
+// Clipboard buttons and macOS Ctrl+V use the same classification as native paste.
+export async function readPaste(input) {
+  const files = [];
+  let text = '';
+  if (navigator.clipboard.read) {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith('image/'));
+      if (type) files.push(new File([await item.getType(type)], 'paste', { type }));
+      else if (item.types.includes('text/plain')) {
+        const blob = await item.getType('text/plain');
+        text += new TextDecoder('utf-8', { ignoreBOM: true }).decode(await blob.arrayBuffer());
+      }
+    }
+  } else text = await navigator.clipboard.readText();
+  return pasteSources({ files, getData: (type) => type === 'text/plain' ? text : '' }, input);
+}
+
+// A failed paste must be explicitly discarded before sending the remaining draft.
+export function pasteFailure(doc, message, dismiss) {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'paste-failure';
+  button.textContent = message + ' Discard failed paste ×';
+  button.addEventListener('click', dismiss);
+  return button;
 }

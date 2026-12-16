@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pasteDirs, STAGED_PASTES_DIR } from '../../paste-store.js';
-import { decodePasteImage, convertToPng, pasteFileName, prunePastes } from '../../paste-image.js';
+import { decodeTextPaste, decodePasteImage, convertToPng, pasteFileName, prunePastes } from '../../paste-image.js';
 import { prefillPane as defaultPrefillPane } from '../../tmux-scraper.js';
 
 // Land an image pasted into the chat composer on disk and hand back the path to
@@ -39,7 +39,9 @@ export const pasteImageHandler = {
     // sent would just leak.
     if (entry?.archivedAt) return fail('That session is archived.');
 
-    let decoded = decodePasteImage(msg);
+    const text = msg.mime === 'text/plain';
+    if (text && entry?.runtime && entry.runtime !== 'local') return fail('Text attachments need a local session.');
+    let decoded = text ? decodeTextPaste(msg) : decodePasteImage(msg);
     if (decoded.error) return fail(decoded.error);
     if (decoded.convert) {
       decoded = await (ctx.convertToPng ?? convertToPng)(decoded.bytes, decoded.ext);
@@ -64,7 +66,7 @@ export const pasteImageHandler = {
       fs.mkdirSync(realDir, { recursive: true });
       fs.writeFileSync(path.join(realDir, name), decoded.bytes);
     } catch (err) {
-      return fail(`Could not save the image: ${err?.message || err}`);
+      return fail(`Could not save the attachment: ${err?.message || err}`);
     }
     // Housekeeping, after the write and never before it: a prune failure must not
     // cost the human their paste.

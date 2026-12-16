@@ -154,3 +154,22 @@ test('paste-image: a staged paste (dispatch dialog) needs no session and lands i
   assert.equal(path.dirname(r.path), STAGED_PASTES_DIR);
   assert.deepEqual(fs.readFileSync(r.path), PNG);
 });
+
+test('the agent terminal receives the granted path to the exact text without Enter', async () => {
+  const sessionId = 'text-terminal';
+  await grant(sessionId, 'task-text', 'claude');
+  const text = '\n\t' + 'é'.repeat(8000) + ' \r\n';
+  const paths = [];
+  const c = { ...ctx({ agent: 'claude' }), tmuxFor: () => 'cc_pane', prefillPane: async (_, file) => paths.push(file) };
+  await pasteImageHandler.handler({ sessionId, intoPane: true, mime: 'text/plain', dataBase64: Buffer.from(text).toString('base64') }, c);
+  assert.deepEqual(paths, [path.join(addDirFor(sessionId), 'pastes', c.sent[0].name)]);
+  assert.equal(fs.readFileSync(paths[0], 'utf8'), text);
+});
+
+test('malformed and oversized text uploads never reach the terminal', async () => {
+  const c = { ...ctx({ agent: 'claude' }), tmuxFor: () => 'cc_pane', prefillPane: assert.fail };
+  for (const dataBase64 of ['/w==', 'AAAA!', 'A'.repeat(14 * 1024 * 1024)]) {
+    await pasteImageHandler.handler({ sessionId: 'text-terminal', intoPane: true, mime: 'text/plain', dataBase64 }, c);
+    assert.equal(c.sent.at(-1).ok, false);
+  }
+});

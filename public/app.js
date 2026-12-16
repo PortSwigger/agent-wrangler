@@ -6299,7 +6299,7 @@ function setDispatchDeck(deckId) {
   const next = deckId || null;
   if (next === dispatchDeck) return;
   dispatchDeck = next;
-  if (intentImages.names().length) { intentImages.reset(); toast('Images are kept by one deck: paste them again for this one.', false, { snooze: false }); }
+  if (intentImages.names().length || intentImages.busy() || intentImages.failed()) { intentImages.reset(); toast('Attachments are kept by one deck: paste them again for this one.', false, { snooze: false }); }
   populateTaskSelect(null);
   if (scheduleMode()) populateTargetSelect(null);
   syncDispatchRuntimes();
@@ -6620,6 +6620,7 @@ function syncModalChrome() {
   document.getElementById('m-quick-launch')?.classList.toggle('hidden', isSub);
   if (isSub) { document.getElementById('m-when').classList.add('hidden'); return; }
   const sched = scheduleMode();
+  document.getElementById('m-intent-paste').hidden = sched;
   syncQuickLaunch();
   document.getElementById('m-when').classList.toggle('hidden', !sched);
   document.getElementById('m-title').textContent = modalMode === 'schedule-edit'
@@ -7086,9 +7087,10 @@ function submitDispatch(over) {
   if (!selectedRuntimeHasLocation() && cwdBlocked()) { renderCwdState(); return false; }
   if (additionalFolders.invalid()) { toast('Choose an existing folder for each additional folder.', false, { snooze: false }); return false; }
   if (fields.runtime && fields.runtime !== 'local' && fields.addDirs.length) { toast('Additional folders require a local launch.', false, { snooze: false }); return false; }
-  if (intentImages.busy()) { toast('Still attaching images — launch again in a moment.', false, { snooze: false }); return false; }
+  if (intentImages.failed()) { toast('Discard the failed paste before launching.', true); return false; }
+  if (intentImages.busy()) { toast('Still attaching files — launch again in a moment.', false, { snooze: false }); return false; }
   const imageNames = intentImages.names();
-  if (imageNames.length && fields.runtime && fields.runtime !== 'local') { toast('Images in the first prompt need a local launch.', false, { snooze: false }); return false; }
+  if (imageNames.length && fields.runtime && fields.runtime !== 'local') { toast('Attachments in the first prompt need a local launch.', false, { snooze: false }); return false; }
   if (imageNames.length) fields.imageNames = imageNames;
   const blocked = slots.validateDispatch(dispatchFieldCtx(fields));
   if (blocked) { toast(blocked, false, { snooze: false }); return false; }
@@ -9041,6 +9043,7 @@ const stagedPreviews = createStagedPreviews();
 const extImageStaging = createExtImageStaging({ send, previews: stagedPreviews });
 const intentImages = createIntentImages({
   input: document.getElementById('m-intent'),
+  pasteButton: document.getElementById('m-intent-paste'),
   listEl: document.getElementById('m-intent-attachments'),
   send: dialogSend,
   toast,

@@ -10,7 +10,7 @@ import { groupChatEvents } from './chat-group.js';
 import { sessionIdOf } from './card-key.js';
 import { createChatDom } from './chat-dom.js';
 import { createRenderer } from './markdown-preview.js';
-import { imageSources, imageMimeOf, sourceToFrame, MAX_IMAGES_PER_PASTE } from './clipboard-images.js';
+import { pasteFailure, pasteSources, readPaste, MAX_ATTACHMENTS, imageSources, sourceToFrame, MAX_IMAGES_PER_PASTE } from './clipboard-images.js';
 import { createChatImages } from './chat-images.js';
 
 export const POLL_MS = 2000;
@@ -51,7 +51,10 @@ const LEADING_IMAGE_MARKER = /^\[Image #\d+\]\s*/;
 // echo and its transcript line can differ only in horizontal whitespace. Runs of
 // spaces and tabs collapse to one on both sides before comparing; newlines stay
 // significant so distinct multi-line prompts cannot be confused.
-const flatten = (text) => String(text || '').replace(/[ \t]+/g, ' ').trim();
+// The local echo knows only the basename. The agent records the granted path.
+const flatten = (text) => String(text || '')
+  .replace(/Read the attached text file: [^\n]*?\/(paste-\d+-[a-f0-9]+\.txt)/g, '$1')
+  .replace(/[ \t]+/g, ' ').trim();
 
 // Whether a transcript user event is the recording of a locally echoed prompt.
 export function echoMatchesEvent(echo, event) {
@@ -524,13 +527,15 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
     const id = sessionIdOf(of);
     if (!id) return;
     const text = input.value;
-    if (text.trim() || attachments.length) drafts.set(id, { text, attachments: attachments.slice() });
+    const pasteError = failure || (pendingPastes.size ? 'Attachment interrupted. Paste it again.' : '');
+    if (text.trim() || attachments.length || pasteError) drafts.set(id, { text, attachments: attachments.slice(), pasteError });
     else drafts.delete(id);
   }
 
   function loadDraft(of) {
     const id = sessionIdOf(of);
     const d = (id && drafts.get(id)) || null;
+    failure = d?.pasteError || '';
     input.value = d?.text ?? '';
     attachments = d?.attachments ? d.attachments.slice() : [];
     // Same reason loadComposer dispatches it: the auto-grow listener is what sizes
@@ -739,13 +744,13 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
       // Only when focus is still nowhere: a click elsewhere meanwhile is the user's call.
       if (!document.activeElement || document.activeElement === document.body) input.focus();
     }
-    sendBtn.disabled = !input.value.trim() && !attachments.length;
+    sendBtn.disabled = pasteBlocked() || (!input.value.trim() && !attachments.length);
   }
 
   // True when the prompt went out (api.sessionPanel.type reports it).
   function submit() {
     const text = input.value.trim();
-    if (!card || lastGate || pendingMessages.has(card) || (!text && !attachments.length)) return false;
+    if (!card || lastGate || pasteBlocked() || pendingMessages.has(card) || (!text && !attachments.length)) return false;
     // The EXISTING human message path: live → paste into the pane, dormant →
     // wake and deliver, archived → refuse. Deliberately not the mailbox, which
     // is peer-only. Only NAMES go over the wire — the server resolves them back
@@ -792,7 +797,10 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
   }
 
   function echoSent(pending, text, sentAttachments) {
-    const echo = { sessionId: pending.sessionId, requestId: pending.requestId, text, images: sentAttachments.map((a) => a.name), sentAt: Date.now(), state: '1', node: null };
+    const names = sentAttachments.map((a) => a.name);
+    const files = names.filter((name) => name.endsWith('.txt'));
+    const images = names.filter((name) => !name.endsWith('.txt'));
+    const echo = { sessionId: pending.sessionId, requestId: pending.requestId, text: [text, ...files].filter(Boolean).join('\n'), images, sentAt: Date.now(), state: '1', node: null };
     pending.echo = echo;
     echoStore.set(echo.sessionId, [...echoList(), echo]);
     persistEchoes();
@@ -888,6 +896,16 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
   // deliberately its own counter.
   let pasteSeq = 0;
   const pendingPastes = new Set();
+  let failure = '';
+  const pasteBlocked = () => pendingPastes.size > 0 || Boolean(failure);
+  function failPaste(token, message) {
+    if (token && !pendingPastes.delete(token)) return;
+    failure = message;
+    scheduleDraftSave();
+    setPasteNote(null);
+    renderAttachments();
+    renderSendability();
+  }
   // Shown on the hint line instead of a toast: chat-view.js has no toast seam,
   // and the hint is already the place this view explains what the composer is
   // doing. Held rather than written directly because renderHint() rebuilds the
@@ -899,8 +917,10 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
   }
 
   function renderAttachments() {
-    attachEl.hidden = !attachments.length;
+    attachEl.hidden = !attachments.length && !failure;
     attachEl.textContent = ''; // rebuilt each time rather than accumulating children
+    if (failure) attachEl.appendChild(pasteFailure(document, failure, () => failPaste(null, '')));
+    let images = 0;
     attachments.forEach((a, i) => {
       const chip = document.createElement('span');
       chip.className = 'chat-attachment';
@@ -908,7 +928,9 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
       label.className = 'chat-attachment-label';
       // Numbered to match what the TUI will call it once pasted, so the chip and
       // the sent message agree.
-      label.textContent = `Image #${i + 1}`;
+      const file = a.name.endsWith('.txt');
+      if (file) label.className += ' text-file';
+      label.textContent = file ? `Paste ${i + 1}.txt` : `Image #${++images}`;
       chip.appendChild(label);
       const drop = document.createElement('button');
       drop.type = 'button';
@@ -933,38 +955,42 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
   // delivered it.
   function attachFrom(e, dt) {
     if (!card) return;
-    const { sources, text } = imageSources(dt);
-    // No image means an ordinary text paste or drop, which must fall through
-    // untouched — preventDefault here would break pasting text.
-    if (!sources.length) return;
+    const result = dt === e.clipboardData ? pasteSources(dt, input) : imageSources(dt);
+    if (!result.sources.length) return;
     e.preventDefault();
-    // Markup with an image in it (a copied selection) still carries words the
-    // human meant to paste, and preventDefault just swallowed them.
-    // setRangeText fires no input event, so raise one for the resize and Send.
+    insertPaste(result);
+  }
+
+  function insertPaste({ sources, text }) {
     if (text) {
       input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
       input.dispatchEvent(new Event('input'));
       scheduleDraftSave();
     }
-    attachSources(sources);
+    if (sources.length) attachSources(sources);
   }
 
   function attachSources(sources) {
-    const take = sources.slice(0, MAX_IMAGES_PER_PASTE);
+    const room = MAX_ATTACHMENTS - attachments.length - pendingPastes.size;
+    if (room <= 0) return failPaste(null, 'A prompt holds eight attachments.');
+    const take = sources.slice(0, Math.min(room, MAX_IMAGES_PER_PASTE));
     const skipped = sources.length - take.length;
-    setPasteNote(take.length > 1 ? `Attaching ${take.length} images…` : 'Attaching image…');
+    setPasteNote(take.length > 1 ? `Attaching ${take.length} images…` : 'Attaching file…');
     for (const source of take) {
       const token = `${requestEra}#${++pasteSeq}`;
       pendingPastes.add(token);
+      renderSendability();
+      setTimeout(() => failPaste(token, 'Attachment timed out.'), 30000);
       sourceToFrame(source).then(
         (frame) => {
           // Gone stale while the image was being read or converted.
           if (!pendingPastes.has(token)) return;
-          send({ type: 'paste-image', sessionId: sessionIdOf(card), token, ...frame, card });
+          if (!send({ type: 'paste-image', sessionId: sessionIdOf(card), token, ...frame, card })) {
+            failPaste(token, 'Not connected to Agent Wrangler.');
+          }
         },
         (err) => {
-          if (!pendingPastes.delete(token)) return;
-          setPasteNote(err?.message || 'Could not read that image.');
+          failPaste(token, err?.message || 'Could not read that attachment.');
         },
       );
     }
@@ -977,27 +1003,25 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
     if (!isMac || !card || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'v') return;
     if (!navigator.clipboard?.read) return;
     e.preventDefault();
-    const id = card;
-    const era = requestEra;
-    const current = () => card === id && requestEra === era && !pendingMessages.has(id);
-    navigator.clipboard.read().then(async (clipItems) => {
-      if (!current()) return;
-      const files = [];
-      let text = '';
-      for (const item of clipItems) {
-        const imgType = item.types.find((t) => t.startsWith('image/'));
-        if (imgType) files.push(new File([await item.getType(imgType)], 'paste', { type: imgType }));
-        else if (item.types.includes('text/plain')) text += await (await item.getType('text/plain')).text();
-      }
-      if (!current()) return;
-      if (files.length) attachSources(files.map((file) => ({ kind: 'file', file, mime: imageMimeOf(file) })));
-      else if (text) {
-        input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
-        input.dispatchEvent(new InputEvent('input', { bubbles: true }));
-        scheduleDraftSave();
-      }
-    }).catch(() => setPasteNote('Clipboard access was blocked — use Cmd+V to paste.'));
+    pasteClipboard();
   });
+
+  async function pasteClipboard() {
+    if (!card || input.disabled || pendingMessages.has(card)) return;
+    const token = `${requestEra}#read#${++pasteSeq}`;
+    pendingPastes.add(token);
+    renderSendability();
+    try {
+      const result = await readPaste(input);
+      if (!pendingPastes.delete(token)) return;
+      insertPaste(result);
+      renderSendability();
+      input.focus();
+    } catch {
+      failPaste(token, 'Clipboard access was blocked. Use the keyboard to paste.');
+    }
+  }
+  document.getElementById('chat-paste')?.addEventListener('click', pasteClipboard);
 
   input.addEventListener('paste', (e) => attachFrom(e, e.clipboardData));
   // The whole view is the drop target rather than just the composer, which is a
@@ -1219,9 +1243,10 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
     // discarded instead of pasting a path into the wrong composer.
     onPasteImageResult(msg) {
       const token = msg.token;
-      if (!pendingPastes.delete(token)) return;
+      if (!pendingPastes.has(token)) return;
+      if (!msg.ok) return failPaste(token, msg.error || 'Could not attach that file.');
+      pendingPastes.delete(token);
       if (!String(token).startsWith(`${requestEra}#`)) return;
-      if (!msg.ok) { setPasteNote(msg.error || 'Could not attach that image.'); return; }
       attachments.push({ name: msg.name });
       renderAttachments();
       renderSendability();
@@ -1259,6 +1284,7 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
       // In-flight uploads belong to the era being left: their tokens can never
       // match the bumped generation again, so clearing them just stops the set
       // growing.
+      saveDraft(leaving);
       pendingPastes.clear();
       pasteNote = null;
       // A restore in flight belongs to the era being left. Dropping the token is
@@ -1271,7 +1297,6 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
       // The box is shared, so whatever is in it belongs to the card being LEFT.
       // Put that away first, then bring in this card's own draft — in that order,
       // or the incoming draft is what gets filed under the outgoing id.
-      saveDraft(leaving);
       loadDraft(id);
       input.focus();
       renderAttachments();
@@ -1325,6 +1350,7 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
       // In-flight uploads belong to the era being left: their tokens can never
       // match the bumped generation again, so clearing them just stops the set
       // growing.
+      saveDraft(leaving);
       pendingPastes.clear();
       pasteNote = null;
       // A restore in flight belongs to the era being left. Dropping the token is
@@ -1335,7 +1361,6 @@ export function initChatView({ send, cardOf, onSubagentClick, onOpenDiff, onGoTe
       paneRestoreArmed = false;
       // Saved against the card being closed so reopening it restores the draft,
       // then the shared box is emptied so nothing is left for the next card.
-      saveDraft(leaving);
       loadDraft(null);
       renderAttachments();
       liveModel = null;

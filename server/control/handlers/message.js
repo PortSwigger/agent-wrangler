@@ -1,5 +1,5 @@
 import { deliverMessage } from '../../message-delivery.js';
-import { resolvePasteNames } from '../../paste-store.js';
+import { attachmentPrompt, resolvePasteNames } from '../../paste-store.js';
 
 // Human-driven counterpart to the send_message MCP tool — same routing (live: paste
 // into the pane; dormant: wake it and deliver; archived: refuse), via the shared
@@ -18,17 +18,17 @@ export const messageHandler = {
     };
     const agent = ctx.sessionFromGraph?.(msg.sessionId)?.agent
       ?? ctx.sessionManager?.entryFor?.(msg.sessionId)?.agent;
-    let imagePaths;
-    try { imagePaths = resolvePasteNames(msg.sessionId, agent, msg.imageNames); }
+    let prompt;
+    try { prompt = attachmentPrompt(msg.text || '', msg.imageNames, resolvePasteNames(msg.sessionId, agent, msg.imageNames)); }
     catch (err) { replyResult(false, err?.message || String(err)); return; }
     // An image on its own is a complete prompt (the TUI submits the bare
     // `[Image #1]`), so empty text is only an error when nothing is attached
     // either.
-    if (!msg.text && !imagePaths.length) { replyResult(false, 'No message text given.'); return; }
+    if (!prompt.text && !prompt.imagePaths.length) { replyResult(false, 'No message text given.'); return; }
     // clearComposer is set only by the chat view's Esc-then-edit flow, where
     // Agent Wrangler's own interrupt is what put a restored prompt in the pane.
     let result;
-    try { result = await deliverMessage(msg.sessionId, msg.text || '', ctx, { imagePaths, clearComposer: msg.clearComposer === true }); }
+    try { result = await deliverMessage(msg.sessionId, prompt.text, ctx, { imagePaths: prompt.imagePaths, clearComposer: msg.clearComposer === true }); }
     catch (err) { replyResult(false, err?.message || String(err), null, 'unknown'); return; }
     if (result.mode === 'error') { replyResult(false, result.error, null, result.outcome); return; }
     // An UNKNOWN outcome means delivery could not be confirmed: the session IS

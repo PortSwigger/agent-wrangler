@@ -8,10 +8,9 @@
 //
 // The listeners are on the terminal's container in the CAPTURE phase, so they
 // run before xterm's own paste handlers on its textarea; stopping the event there
-// is what keeps xterm from also typing the clipboard's text. A paste with no
-// image is left alone and xterm handles it exactly as before.
+// is what keeps xterm from also typing the clipboard's text. Short text is left to xterm. Only the agent terminal mounts this handler.
 
-import { imageSources, sourceToFrame, MAX_IMAGES_PER_PASTE } from './clipboard-images.js';
+import { pasteSources, imageSources, sourceToFrame, MAX_IMAGES_PER_PASTE } from './clipboard-images.js';
 
 // A reply that never comes (the control socket dropped mid-paste) must not wedge
 // the images queued behind it.
@@ -24,7 +23,7 @@ export function createTerminalImagePaste({ send, toast, frameOf = sourceToFrame,
   const pending = new Map(); // token → resolve
 
   function take(e, dt, { sessionId, card = null, pasteText }) {
-    const { sources, text } = imageSources(dt);
+    const { sources, text } = dt === e.clipboardData ? pasteSources(dt) : imageSources(dt);
     if (!sources.length) return;
     e.preventDefault();
     e.stopPropagation();
@@ -41,7 +40,12 @@ export function createTerminalImagePaste({ send, toast, frameOf = sourceToFrame,
         const token = `term#${++seq}`;
         const replied = new Promise((resolve) => {
           pending.set(token, resolve);
-          setTimeout(() => { if (pending.delete(token)) resolve(); }, timeoutMs);
+          const timer = setTimeout(() => {
+            if (!pending.delete(token)) return;
+            toast('Paste timed out. Check the terminal before trying again.', true);
+            resolve();
+          }, timeoutMs);
+          timer.unref?.();
         });
         if (!send({ type: 'paste-image', sessionId, token, intoPane: true, ...frame, ...(card ? { card } : {}) })) {
           pending.delete(token);

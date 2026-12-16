@@ -1428,3 +1428,55 @@ test('a reply marked unsupported says Chat is not available for this card, and a
   view.mount('d1/s2');
   assert.equal(el.hidden, true);
 });
+
+test('chat preserves a selected draft, waits for upload and sends a text file alone', async () => {
+  const { view, sent, byId, input, fire } = await mountView();
+  view.mount('d1/s1');
+  input.value = 'draft';
+  input.setSelectionRange(0, 5);
+  const button = byId.get('chat-send');
+  const paste = () => input.dispatchEvent({
+    type: 'paste', preventDefault() {},
+    clipboardData: { getData: (t) => t === 'text/plain' ? ' '.repeat(8000) : '' },
+  });
+  paste();
+  assert.equal(input.value, 'draft');
+  fire(button, 'click');
+  assert.ok(button.disabled);
+  assert.ok(!sent.some((m) => m.type === 'message'));
+  await new Promise((resolve) => setImmediate(resolve));
+  const upload = sent.find((m) => m.type === 'paste-image');
+  view.onPasteImageResult({ token: upload.token, ok: true, name: 'paste-1-abcd.txt' });
+  assert.equal(byId.get('chat-attachments').querySelector('.text-file').textContent, 'Paste 1.txt');
+  input.value = '';
+  fire(input, 'input');
+  assert.equal(button.disabled, false);
+  fire(button, 'click');
+  assert.deepEqual(sent.find((m) => m.type === 'message').imageNames, ['paste-1-abcd.txt']);
+});
+
+test('chat refuses to send the draft after a disconnected upload until the failure is dismissed', async () => {
+  const { view, sent, byId, input, fire } = await mountView({ onSend: (m) => m.type !== 'paste-image' });
+  view.mount('d1/s1');
+  input.value = 'instructions';
+  input.dispatchEvent({ type: 'paste', preventDefault() {}, clipboardData: { getData: (t) => t === 'text/plain' ? 'x'.repeat(8000) : '' } });
+  await new Promise((resolve) => setImmediate(resolve));
+  fire(byId.get('chat-send'), 'click');
+  assert.ok(!sent.some((m) => m.type === 'message'));
+  fire(byId.get('chat-attachments').querySelector('.paste-failure'), 'click');
+  assert.equal(byId.get('chat-send').disabled, false);
+  assert.equal(input.value, 'instructions');
+});
+
+test('switching chats mid-upload leaves an interrupted paste warning on the original draft', async () => {
+  const { view, byId, input } = await mountView();
+  view.mount('d1/s1');
+  input.value = 'draft';
+  input.dispatchEvent({ type: 'paste', preventDefault() {}, clipboardData: { getData: (t) => t === 'text/plain' ? 'x'.repeat(8000) : '' } });
+  view.mount('d1/s2');
+  assert.equal(byId.get('chat-attachments').hidden, true);
+  view.mount('d1/s1');
+  assert.equal(input.value, 'draft');
+  assert.equal(byId.get('chat-send').disabled, true);
+  assert.match(byId.get('chat-attachments').querySelector('.paste-failure').textContent, /interrupted/);
+});

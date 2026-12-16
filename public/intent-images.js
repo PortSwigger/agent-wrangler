@@ -9,11 +9,8 @@
 // a thumbnail, with a larger preview on hover or focus. Both come from the
 // browser's own copy (staged-previews.js); the server never serves them back.
 
-import { imageSources, sourceToFrame, MAX_IMAGES_PER_PASTE } from './clipboard-images.js';
+import { pasteFailure, pasteSources, readPaste, MAX_ATTACHMENTS, imageSources, sourceToFrame, MAX_IMAGES_PER_PASTE } from './clipboard-images.js';
 import { frameToBlob } from './staged-previews.js';
-
-// The server keeps at most this many per message (MAX_ATTACHMENTS_PER_MESSAGE).
-const MAX_ATTACHMENTS = 8;
 
 // `previews` (optional) is the shared staged-previews map; `previewHost` is where
 // the hover preview is mounted — outside any scrolling or backdrop-filtered card,
@@ -21,8 +18,15 @@ const MAX_ATTACHMENTS = 8;
 // where its Escape and scroll listeners go. `adoptBlob(name)` hands over the
 // bytes of a name staged elsewhere (ext-image-staging's takeBlob), so a preview
 // is only made for a name that actually reaches the dialog.
-export function createIntentImages({ input, listEl, send, toast, enabled = () => true, frameOf = sourceToFrame, document: doc = globalThis.document, previews = null, previewHost = null, adoptBlob = () => null }) {
+export function createIntentImages({ input, pasteButton, listEl, send, toast, enabled = () => true, frameOf = sourceToFrame, document: doc = globalThis.document, previews = null, previewHost = null, adoptBlob = () => null }) {
   let names = [];
+  let failure = '';
+  let reading = false;
+  function fail(message) {
+    toast(message, true);
+    failure = message;
+    render();
+  }
   let seq = 0;
   // Bumped on reset, so an upload that finishes after the dialog closed or was
   // reopened is dropped instead of attaching to the next dispatch.
@@ -67,22 +71,27 @@ export function createIntentImages({ input, listEl, send, toast, enabled = () =>
 
   function render() {
     popover.hide();
-    listEl.hidden = !names.length;
+    listEl.hidden = !names.length && !failure;
     listEl.textContent = '';
+    if (failure) listEl.appendChild(pasteFailure(doc, failure, () => { failure = ''; render(); }));
+    let images = 0;
     names.forEach((name, i) => {
       shown.add(name);
       const chip = doc.createElement('span');
       chip.className = 'chat-attachment';
+      const file = name.endsWith('.txt');
+      if (!file) images++;
       const url = previews?.urlFor(name);
-      if (url) chip.appendChild(thumbnail(url, `Image #${i + 1}`));
+      if (url) chip.appendChild(thumbnail(url, `Image #${images}`));
       const label = doc.createElement('span');
       label.className = 'chat-attachment-label';
-      label.textContent = `Image #${i + 1}`;
+      if (file) label.className += ' text-file';
+      label.textContent = file ? `Paste ${i + 1}.txt` : `Image #${images}`;
       chip.appendChild(label);
       const drop = doc.createElement('button');
       drop.type = 'button';
       drop.className = 'chat-attachment-drop';
-      drop.setAttribute('aria-label', `Remove image ${i + 1}`);
+      drop.setAttribute('aria-label', file ? `Remove ${name}` : `Remove image ${images}`);
       drop.setAttribute('title', 'Remove');
       drop.addEventListener('click', () => { names = names.filter((n) => n !== name); render(); });
       chip.appendChild(drop);
@@ -96,19 +105,31 @@ export function createIntentImages({ input, listEl, send, toast, enabled = () =>
 
   function take(e, dt) {
     if (!enabled()) return;
-    const { sources, text } = imageSources(dt);
+    const { sources, text } = dt === e.clipboardData ? pasteSources(dt, input) : imageSources(dt);
     if (!sources.length) return;
     e.preventDefault();
+    insert({ sources, text });
+  }
+
+  function insert({ sources, text }) {
     if (text) {
       input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
       input.dispatchEvent(new Event('input'));
     }
     const room = Math.max(0, Math.min(MAX_IMAGES_PER_PASTE, MAX_ATTACHMENTS - names.length - pending.size));
     const chosen = sources.slice(0, room);
+    if (!room && sources[0]?.kind === 'text') return fail('A prompt holds eight attachments.');
     skipped(sources.length - chosen.length);
     for (const source of chosen) {
       const token = `dispatch#${era}#${++seq}`;
       pending.add(token);
+      const timer = setTimeout(() => {
+        if (pending.delete(token)) {
+          blobs.delete(token);
+          fail('Attachment timed out.');
+        }
+      }, 30000);
+      timer.unref?.();
       frameOf(source).then(
         (frame) => {
           if (!pending.has(token)) return;
@@ -116,14 +137,30 @@ export function createIntentImages({ input, listEl, send, toast, enabled = () =>
           if (!send({ type: 'paste-image', staged: true, token, ...frame })) {
             pending.delete(token);
             blobs.delete(token);
-            toast('Not connected to Agent Wrangler — try again in a moment.', true);
+            fail('Not connected to Agent Wrangler.');
           }
         },
-        (err) => { if (pending.delete(token)) toast(err?.message || 'Could not read that image.', true); },
+        (err) => { if (pending.delete(token)) fail(err?.message || 'Could not read that attachment.'); },
       );
     }
   }
 
+  pasteButton?.addEventListener('click', async () => {
+    if (reading || input.disabled || input.readOnly) return;
+    const current = era;
+    reading = true;
+    try {
+      const result = await readPaste(input);
+      if (era !== current) return;
+      if (enabled()) insert(result);
+      else toast('Use the keyboard to paste in this mode.', true);
+      input.focus();
+    } catch {
+      if (era === current) fail('Clipboard access was blocked. Use the keyboard to paste.');
+    } finally {
+      if (era === current) reading = false;
+    }
+  });
   input.addEventListener('paste', (e) => take(e, e.clipboardData));
   input.addEventListener('dragover', (e) => {
     if (enabled() && Array.from(e.dataTransfer?.types || []).includes('Files')) e.preventDefault();
@@ -134,13 +171,16 @@ export function createIntentImages({ input, listEl, send, toast, enabled = () =>
     // The names to send with the dispatch, in chip order.
     names: () => names.slice(),
     // True while an upload is still in flight, so a launch can wait for it.
-    busy: () => pending.size > 0,
+    busy: () => reading || pending.size > 0,
+    failed: () => Boolean(failure),
     // `keep`: names whose previews survive, because the caller is about to
     // adopt them again (a reopen with api.openDispatch's images).
     reset({ keep = [] } = {}) {
       for (const name of shown) if (!keep.includes(name)) previews?.forget(name);
       shown.clear();
       names = [];
+      failure = '';
+      reading = false;
       pending.clear();
       blobs.clear();
       era += 1;
@@ -163,7 +203,7 @@ export function createIntentImages({ input, listEl, send, toast, enabled = () =>
       if (!pending.delete(msg.token)) return true;
       const blob = blobs.get(msg.token);
       blobs.delete(msg.token);
-      if (!msg.ok) { toast(msg.error || 'Could not attach that image.', true); return true; }
+      if (!msg.ok) { fail(msg.error || 'Could not attach that file.'); return true; }
       previews?.remember(msg.name, blob);
       names.push(msg.name);
       render();
