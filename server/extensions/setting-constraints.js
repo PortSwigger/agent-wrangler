@@ -40,6 +40,7 @@ const FIELD_TYPES = {
   maxLength: ['text', 'textarea', 'list'], pattern: ['text', 'list'],
   options: ['select'],
   maxItems: ['list'],
+  onWhenUnset: ['toggle'],
 };
 
 // A `list` value's hard ceiling on items, and the most a def's maxItems may ask.
@@ -94,6 +95,7 @@ export function validateSettingDef(def) {
       if (typeof o.label !== 'string' || !o.label) return `options[${i}].label must be a non-empty string`;
     }
   }
+  if (def.onWhenUnset != null && typeof def.onWhenUnset !== 'boolean') return 'onWhenUnset must be a boolean';
   if (def.type === 'list' && def.maxItems != null) {
     if (!Number.isInteger(def.maxItems) || def.maxItems < 1) return 'maxItems must be a positive integer';
     if (def.maxItems > MAX_LIST_ITEMS) return `maxItems must not exceed ${MAX_LIST_ITEMS}`;

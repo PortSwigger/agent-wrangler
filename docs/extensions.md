@@ -213,7 +213,7 @@ Supported manifest contributions are:
 | Periodic work | `sweeps` |
 | Runtimes | `runtimes`: where a session's agent runs, offered in the dispatch dialog's Runtime select and `spawn_session`. See [Runtimes](#runtimes) |
 | Agent skills | `skills/<name>/SKILL.md` plus the manifest's `skills` list |
-| Extension settings | `settings` (`text`, `textarea`, `number`, `toggle`, `select`, `list`), read through `host.settings` |
+| Extension settings | `settings` (`text`, `textarea`, `number`, `toggle`, `select`, `list`), read through `host.settings`. A toggle whose fallback is on declares `onWhenUnset: true` so Settings draws it On while unset |
 | Browser UI | `board: { client, styles }` beside `boardApi`, and slots from `public/slots.js` (for example `task.button`, an icon button on each task tile's title bar). See [Deck and board halves](#deck-and-board-halves) |
 | Themes | `board: { themes }`: a directory of `<id>/theme.json` + assets, offered in Settings › Appearance. See [Themes](#themes) |
 | Core access | `requires`, served through the versioned host API in `server/host-api/` |
@@ -1172,7 +1172,10 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   equal by its test). The value is stored verbatim, untrimmed.
   There is no `default` on a def (an unset setting reads
   `undefined` and the extension supplies its own fallback, which is also what lets
-  one be deliberately inert until configured) and no `secret` type (a masked input
+  one be deliberately inert until configured). A toggle whose fallback is on
+  declares `onWhenUnset: true` (2.8.0), which only changes how the panel draws it:
+  On while nothing is stored, so the first click stores `false`. An older board
+  draws it Off, so a manifest needs no range change. There is no `secret` type (a masked input
   round-tripping through config.json in plaintext would imply a protection that
   does not exist). Keys are namespaced by extension id, so they claim nothing in
   `_reg` and stage nothing — the only contribution on a list entry that does

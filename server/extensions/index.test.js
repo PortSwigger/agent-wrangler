@@ -1074,6 +1074,9 @@ test('a list setting is accepted, maxItems only on a list, and hidden must be a 
   rejects(manifest({ settings: [{ ...LIST, maxItems: 501 }] }), /settings.hiddenChips.maxItems must not exceed 500/);
   rejects(manifest({ settings: [{ key: 'name', type: 'text', label: 'Name', maxItems: 3 }] }), /settings.name.maxItems is only valid on a list setting/);
   rejects(manifest({ settings: [{ ...LIST, hidden: 'yes' }] }), /settings.hiddenChips.hidden must be a boolean/);
+  assert.ok(validateManifest(manifest({ settings: [{ key: 'auto', type: 'toggle', label: 'Auto', onWhenUnset: true }] })));
+  rejects(manifest({ settings: [{ key: 'auto', type: 'toggle', label: 'Auto', onWhenUnset: 'yes' }] }), /settings.auto.onWhenUnset must be a boolean/);
+  rejects(manifest({ settings: [{ key: 'name', type: 'text', label: 'Name', onWhenUnset: true }] }), /settings.name.onWhenUnset is only valid on a toggle setting/);
 });
 
 test('a client-only capability is accepted in requires and rides the announcement', () => {

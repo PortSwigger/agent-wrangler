@@ -20,6 +20,7 @@ test('the manifest declares the four settings and no defaults', () => {
     ['toastNotifications', 'toggle'],
   ]);
   assert.ok(SETTINGS.every((s) => !('default' in s)));
+  assert.deepEqual(SETTINGS.filter((s) => s.onWhenUnset).map((s) => s.key), ['toastNotifications']);
   assert.deepEqual([SETTINGS[1].min, SETTINGS[1].max], [1, 20]);
   assert.deepEqual([SETTINGS[2].min, SETTINGS[2].max], [1, 90]);
 });

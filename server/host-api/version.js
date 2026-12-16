@@ -681,7 +681,11 @@ import semver from 'semver';
 // automated wakes retry such a refusal with backoff before surfacing it. An older
 // server ignores the flag and surfaces the refusal at once, so a manifest needs
 // no range change to send it.
-export const HOST_API_VERSION = '2.7.0';
+// 2.8.0 adds `onWhenUnset: true` on a toggle setting def: the Extensions panel
+// draws the switch On while no value is stored, so its first click stores false.
+// The stored value still reads `undefined` and the extension supplies its own
+// fallback. An older board draws it Off, so a manifest needs no range change.
+export const HOST_API_VERSION = '2.8.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';
