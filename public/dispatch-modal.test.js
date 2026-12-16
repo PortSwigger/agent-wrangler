@@ -1100,7 +1100,7 @@ test('dispatch.field update sees the cached history on a tick whose graph carrie
 });
 
 // ── submitDispatchFromExt (api.dispatch.submit, 1.28.0) ────────────────────
-function extSubmitHarness({ mode = 'launch', hidden = false, images = [], imagesBusy = false, runtimeAgentGate = true, slotRegistry = null } = {}) {
+function extSubmitHarness({ mode = 'launch', hidden = false, images = [], imagesBusy = false, pasteFailed = false, runtimeAgentGate = true, slotRegistry = null } = {}) {
   const model = stubSelect(['opus', 'sonnet']);
   const runtime = stubSelect(['local', 'devcontainer']);
   for (const [id, ext] of [['bifrost', 'bifrost'], ['toy', 'toy']]) { const o = runtime.appendChild(stubOption(id)); o.dataset.ext = ext; }
@@ -1132,7 +1132,10 @@ function extSubmitHarness({ mode = 'launch', hidden = false, images = [], images
       additionalFolders: { invalid: () => false },
       send: (m) => !state.refuseSend && sent.push(m), dispatchWaiter: { submit() {} }, toast: (message) => notices.push(message), launchDraft,
       submitSchedule: () => calls.push('submitSchedule'), worktreeStatusMsg: () => null, setDispatchPending() {},
-      intentImages: { busy: () => imagesBusy, names: () => images.slice(), reset: () => { state.imageResets = (state.imageResets || 0) + 1; } },
+      intentImages: {
+        busy: () => imagesBusy, failed: () => pasteFailed, names: () => images.slice(),
+        reset: () => { state.imageResets = (state.imageResets || 0) + 1; },
+      },
     },
   );
   return { app, sent, calls, state, modalClasses, notices, launchDraft, els };
@@ -1262,6 +1265,15 @@ test('dispatch carries the intent box images by name, then clears them so a rela
   const plain = extSubmitHarness();
   plain.app.submitDispatchFromExt();
   assert.equal('imageNames' in plain.sent[0], false, 'no images, no field');
+});
+
+test('dispatch keeps the draft and warns instead of sending instructions after a failed paste', () => {
+  const { app, sent, notices, els } = extSubmitHarness({ pasteFailed: true });
+  els['m-intent'].value = 'Review this file';
+  assert.throws(() => app.submitDispatchFromExt(), /blocked/);
+  assert.equal(sent.length, 0);
+  assert.equal(els['m-intent'].value, 'Review this file');
+  assert.match(notices.at(-1), /discard the failed paste/i);
 });
 
 test('dispatch waits while an intent image is still uploading', () => {
