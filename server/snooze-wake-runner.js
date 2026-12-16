@@ -3,6 +3,7 @@ import { sendText as defaultSendText } from './tmux-scraper.js';
 import { descendantIdsOf } from './control/handlers/archive.js';
 import { retryRetryable } from './wake-retry.js';
 import { adapterFor } from './agents/index.js';
+import { waitForComposerReady as defaultWaitForComposerReady, ensureSubmitted as defaultEnsureSubmitted } from './pane-ready.js';
 
 // Automated snooze wake. A snooze that has ELAPSED (until <= now) AND carries a
 // non-empty comment auto-wakes: the note is delivered auto-submitted and the snooze
@@ -126,7 +127,17 @@ async function resumeWithNote(sessionId, dir, comment, entry, deps) {
   const res = await sessionManager.resume(sessionId, dir, { intent: comment, reason: 'snooze-wake' });
   if (carried) return;
   const tmux = res?.tmux ?? tmuxFor(sessionId);
-  if (tmux) await sendText(tmux, comment, socketFor(sessionId));
+  if (!tmux) throw new Error('Session resumed but produced no live pane to deliver the snooze note into.');
+  const socket = socketFor(sessionId);
+  const waitForComposerReady = deps.waitForComposerReady ?? defaultWaitForComposerReady;
+  const ensureSubmitted = deps.ensureSubmitted ?? defaultEnsureSubmitted;
+  if (!await waitForComposerReady(tmux, socket, entry.agent)) {
+    throw new Error('Woke the session but its terminal input is not ready, so the snooze note was not sent.');
+  }
+  await sendText(tmux, comment, socket);
+  if (!await ensureSubmitted(tmux, socket, { text: comment, agent: entry.agent })) {
+    throw new Error('Woke the session but could not confirm the snooze note started a turn.');
+  }
 }
 
 // The tick: wake every due commented snooze, isolating failures so one bad wake can't
