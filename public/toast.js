@@ -416,7 +416,12 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
       el.append(bar);
       t.bar = bar;
     }
-    t.measure = () => { if (body.scrollHeight > body.clientHeight + 1) expander.hidden = false; };
+    // Actions pushed onto a line of their own run under the clock and ×, so
+    // they end where the × does rather than short of it.
+    t.measure = () => {
+      if (body.scrollHeight > body.clientHeight + 1) expander.hidden = false;
+      if (row.offsetTop > body.offsetTop) row.className = 'toast-actions toast-actions-row';
+    };
     return el;
   }
 

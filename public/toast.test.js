@@ -943,3 +943,23 @@ test('the count pill sits on the shown card\'s far edge, and a card\'s × and cl
   assert.equal(close.attrs['aria-label'], 'Dismiss');
   assert.match(close.innerHTML, /<svg/);
 });
+
+test('actions on a line of their own end at the ×: always on persistent cards, and on toasts whose actions wrap', () => {
+  const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  const rule = (selector) => css.slice(css.indexOf(`${selector} {`)).match(/^[^{]+\{([^}]*)\}/)[1];
+  assert.match(rule('.toast-persistent .toast-actions, .toast-actions-row'), /flex: 1 0 100%; max-width: none; justify-content: flex-end; margin-left: 0; margin-right: calc\(12px - var\(--toast-buttons\)\);/);
+  assert.match(rule('.toast'), /--toast-buttons: 38px;/);
+  assert.match(rule('.toast'), /padding: 13px var\(--toast-buttons\) 9px 12px;/);
+  assert.equal(rule('.toast-snoozable').trim(), '--toast-buttons: 66px;');
+  const { doc, toasts } = fakeWorld();
+  toasts.show('Schedule failed', true, { actions: [{ label: 'Open', onClick() {} }] });
+  toasts.show('Launch warning that runs long', true, { actions: [{ label: 'Retry', onClick() {} }] });
+  const actionsRow = (text) => part(cards(doc).find((c) => c.children[0].textContent === text), 'toast-actions');
+  assert.equal(actionsRow('Schedule failed').className, 'toast-actions', 'beside the title, it keeps clear of the buttons');
+  toasts.setCollapsed(true);
+  const wrapped = cards(doc).find((c) => c.children[0].textContent === 'Schedule failed');
+  wrapped.children[0].offsetTop = 13;
+  actionsRow('Schedule failed').offsetTop = 40;
+  toasts.setCollapsed(false);
+  assert.equal(actionsRow('Schedule failed').className, 'toast-actions toast-actions-row', 'measured on reveal, a wrapped row reaches the ×');
+});

@@ -1308,10 +1308,11 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
 #toast button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .toast {
   --toast-accent: var(--accent);
+  --toast-buttons: 38px;
   pointer-events: auto;
   position: relative; box-sizing: border-box; max-width: 100%; min-width: min(200px, 100%); flex-shrink: 0;
   display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px;
-  padding: 13px 38px 9px 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  padding: 13px var(--toast-buttons) 9px 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
   background: var(--surface); color: var(--fg); box-shadow: 0 3px 6px var(--shadow), 0 8px 20px var(--shadow);
 }
 .toast::before {
@@ -1341,6 +1342,9 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
 .toast-action-primary { font-weight: 800; }
 .toast-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; max-width: 100%; margin-left: auto; }
 .toast-actions:empty { display: none; }
+.toast-persistent .toast-actions, .toast-actions-row {
+  flex: 1 0 100%; max-width: none; justify-content: flex-end; margin-left: 0; margin-right: calc(12px - var(--toast-buttons));
+}
 .toast-action {
   padding: 0; border: none; background: none;
   color: inherit; font: inherit; font-weight: 600; text-decoration: underline;
@@ -1356,7 +1360,7 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
 .toast-close svg { width: 15px; height: 15px; display: block; }
 .toast-close:hover { background: none; opacity: 1; }
 /* The snooze clock sits just left of ×. */
-.toast-snoozable { padding-right: 66px; }
+.toast-snoozable { --toast-buttons: 66px; }
 .toast-snooze { right: 34px; }
 .toast-progress {
   position: absolute; left: 0; top: 0; height: 4px; width: 100%;
