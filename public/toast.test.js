@@ -6,8 +6,16 @@ import { fakeWorld } from './test-fixtures/toast-world.js';
 
 const stackOf = (doc) => doc.body.children.find((c) => c.attrs.popover === 'manual');
 const listOf = (doc) => stackOf(doc)?.children.find((c) => c.classList.contains('toast-list'));
-const shown = (doc) => (listOf(doc)?.children || []).filter((c) => c.classList.contains('toast')).map((c) => c.children[0].textContent);
-const part = (el, cls) => el.children.find((c) => c.className.split(' ').includes(cls));
+const textOf = (card) => card.children.find((c) => c.className === 'toast-text').textContent;
+const shown = (doc) => (listOf(doc)?.children || []).filter((c) => c.classList.contains('toast')).map(textOf);
+const part = (el, cls) => {
+  for (const c of el.children) {
+    if (c.className.split(' ').includes(cls)) return c;
+    const inner = part(c, cls);
+    if (inner) return inner;
+  }
+  return undefined;
+};
 const headOf = (doc) => part(stackOf(doc), 'toast-head');
 const actionsOf = (el) => part(el, 'toast-actions').children;
 
@@ -596,7 +604,7 @@ test('a snoozed generic toast comes back at expiry with the rest of its lifetime
   assert.equal(toasts.count(), 0);
   clock.advance(1);
   assert.deepEqual(shown(doc).sort(), ['Schedule failed', 'Update available']);
-  actionsOf(listOf(doc).children.find((c) => c.children[0].textContent === 'Schedule failed'))[0].click();
+  actionsOf(listOf(doc).children.find((c) => textOf(c) === 'Schedule failed'))[0].click();
   assert.deepEqual(actions, ['open']);
   clock.advance(6000);
   assert.deepEqual(shown(doc), [], 'the update toast keeps only what was left of its 10 s');
@@ -673,7 +681,7 @@ test('Snooze all holds persistent notifications, keeps them pending, and release
 
 const memoryStorage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), m }; };
 const cards = (doc) => (listOf(doc)?.children || []).filter((c) => c.classList.contains('toast'));
-const visible = (doc) => cards(doc).filter((c) => !c.hidden).map((c) => c.children[0].textContent);
+const visible = (doc) => cards(doc).filter((c) => !c.hidden).map(textOf);
 const collapseOf = (doc) => part(headOf(doc), 'toast-collapse');
 const countOf = (doc) => part(stackOf(doc), 'toast-count');
 const orderOf = (doc) => part(headOf(doc), 'toast-order');
@@ -836,7 +844,6 @@ test('a card holding keyboard focus stays shown when a newer one arrives while c
   toasts.show('First', true);
   const close = part(cards(doc)[0], 'toast-close');
   doc.activeElement = close;
-  for (const c of cards(doc)) c.contains = (n) => c.children.includes(n);
   toasts.show('Second', true);
   assert.deepEqual(visible(doc).sort(), ['First', 'Second']);
   assert.equal(countOf(doc).hidden, true);
@@ -935,7 +942,6 @@ test('the count pill sits on the shown card\'s far edge, and a card\'s × and cl
     assert.match(rule(selector), /width: 26px; height: 26px; padding: 0;/);
   }
   for (const selector of ['.toast-close svg', '.toast-head-button svg']) assert.match(rule(selector), /width: 15px; height: 15px;/);
-  assert.doesNotMatch(rule('.toast-snooze'), /top:/, 'the clock shares the ×\'s line');
   const { doc, toasts } = fakeWorld();
   toasts.setSnoozeHandlers(handlers());
   toasts.show('Saved', true);
@@ -944,22 +950,25 @@ test('the count pill sits on the shown card\'s far edge, and a card\'s × and cl
   assert.match(close.innerHTML, /<svg/);
 });
 
-test('actions on a line of their own end at the ×: always on persistent cards, and on toasts whose actions wrap', () => {
+test('the clock and × float in the top-right corner; text wraps beside them and actions clear them', () => {
   const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
   const rule = (selector) => css.slice(css.indexOf(`${selector} {`)).match(/^[^{]+\{([^}]*)\}/)[1];
-  assert.match(rule('.toast-persistent .toast-actions, .toast-actions-row'), /flex: 1 0 100%; max-width: none; justify-content: flex-end; margin-left: 0; margin-right: calc\(12px - var\(--toast-buttons\)\);/);
-  assert.match(rule('.toast'), /--toast-buttons: 38px;/);
-  assert.match(rule('.toast'), /padding: 13px var\(--toast-buttons\) 9px 12px;/);
-  assert.equal(rule('.toast-snoozable').trim(), '--toast-buttons: 66px;');
+  assert.match(rule('.toast'), /display: flow-root; padding: 13px 12px 9px;/);
+  assert.doesNotMatch(rule('.toast'), /padding-right|--toast-buttons/);
+  assert.match(rule('.toast-controls'), /float: right;/);
+  assert.match(rule('.toast-text'), /overflow: clip;/, 'clip, not hidden, so the title still flows around the float');
+  assert.doesNotMatch(rule('.toast-text'), /-webkit-box|display:/);
+  assert.match(rule('.toast-actions'), /clear: right;.*justify-content: flex-end;/);
+  assert.match(rule('.toast-details'), /clear: right;/);
+  assert.doesNotMatch(rule('.toast-close'), /position: absolute/);
   const { doc, toasts } = fakeWorld();
-  toasts.show('Schedule failed', true, { actions: [{ label: 'Open', onClick() {} }] });
-  toasts.show('Launch warning that runs long', true, { actions: [{ label: 'Retry', onClick() {} }] });
-  const actionsRow = (text) => part(cards(doc).find((c) => c.children[0].textContent === text), 'toast-actions');
-  assert.equal(actionsRow('Schedule failed').className, 'toast-actions', 'beside the title, it keeps clear of the buttons');
-  toasts.setCollapsed(true);
-  const wrapped = cards(doc).find((c) => c.children[0].textContent === 'Schedule failed');
-  wrapped.children[0].offsetTop = 13;
-  actionsRow('Schedule failed').offsetTop = 40;
-  toasts.setCollapsed(false);
-  assert.equal(actionsRow('Schedule failed').className, 'toast-actions toast-actions-row', 'measured on reveal, a wrapped row reaches the ×');
+  toasts.setSnoozeHandlers(handlers());
+  toasts.show('OK', true, { actions: [{ label: 'Open the deployment details', onClick() {} }] });
+  toasts.showPersistent('a', { title: 'Allow A?', body: 'Details', actions: [{ label: 'Open', onClick() {} }], onDismiss() {} });
+  for (const card of cards(doc)) {
+    const controls = card.children[0];
+    assert.equal(controls.className, 'toast-controls', 'the float comes first, so the text flows around it');
+    assert.deepEqual(controls.children.map((c) => c.className), ['toast-close', 'toast-close toast-snooze']);
+    assert.equal(card.children[1].className, 'toast-text');
+  }
 });

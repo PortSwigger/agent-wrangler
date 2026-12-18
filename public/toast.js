@@ -362,6 +362,11 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     el.className = `toast toast-${severity}${clocked ? ' toast-snoozable' : ''}`;
     if (t.persistent) el.classList.toggle('toast-persistent');
     el.setAttribute('role', severity === 'error' || severity === 'warning' ? 'alert' : 'status');
+    // × and the clock float in the top-right corner: the title wraps beside
+    // them and everything below their height, actions included, runs full width.
+    const controls = document.createElement('div');
+    controls.className = 'toast-controls';
+    el.append(controls);
     const body = document.createElement('div');
     body.className = 'toast-text';
     body.textContent = text;
@@ -400,14 +405,14 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     const close = button('toast-close', '', () => dismiss(t));
     close.innerHTML = X_ICON;
     close.setAttribute('aria-label', 'Dismiss');
-    el.append(close);
+    controls.append(close);
     t.closeButton = close;
     if (clocked) {
       const clock = button('toast-close toast-snooze', '', () => snoozeOne(t));
       clock.innerHTML = CLOCK_ICON;
       clock.title = snoozeHandlers.title();
       clock.setAttribute('aria-label', snoozeHandlers.title());
-      el.append(clock);
+      controls.append(clock);
     }
     if (Number.isFinite(duration)) {
       const bar = document.createElement('div');
@@ -416,12 +421,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
       el.append(bar);
       t.bar = bar;
     }
-    // Actions pushed onto a line of their own run under the clock and ×, so
-    // they end where the × does rather than short of it.
-    t.measure = () => {
-      if (body.scrollHeight > body.clientHeight + 1) expander.hidden = false;
-      if (row.offsetTop > body.offsetTop) row.className = 'toast-actions toast-actions-row';
-    };
+    t.measure = () => { if (body.scrollHeight > body.clientHeight + 1) expander.hidden = false; };
     return el;
   }
 
