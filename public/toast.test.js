@@ -848,3 +848,38 @@ test('hidden cards and the new controls are styled to hide and to take pointer i
     assert.ok(rule, `${cls} takes pointer input`);
   }
 });
+
+test('a focus-protected older card is hidden again once focus moves elsewhere in the stack', () => {
+  for (const target of [(doc) => collapseOf(doc), (doc) => part(cards(doc).at(-1), 'toast-close')]) {
+    const { doc, toasts } = fakeWorld();
+    toasts.setCollapsed(true);
+    toasts.show('First', true);
+    part(cards(doc)[0], 'toast-close').focus();
+    toasts.show('Second', true);
+    assert.deepEqual(visible(doc), ['First', 'Second']);
+    target(doc).focus();
+    assert.deepEqual(visible(doc), ['Second']);
+    assert.equal(moreOf(doc).textContent, '+1 more');
+    assert.equal(moreOf(doc).hidden, false);
+  }
+});
+
+test('a focused head control that disappears hands focus to one that stays', () => {
+  for (const control of [collapseOf, moreOf]) {
+    const { doc, toasts } = fakeWorld();
+    toasts.setCollapsed(true);
+    toasts.showPersistent('a', { title: 'Allow A?', actions: [], onDismiss() {} });
+    toasts.showPersistent('b', { title: 'Allow B?', actions: [], onDismiss() {} });
+    control(doc).focus();
+    toasts.dismissPersistent('a');
+    assert.equal(headOf(doc).hidden, true);
+    assert.equal(doc.activeElement, part(cards(doc)[0], 'toast-close'), 'the remaining card\'s × takes focus');
+  }
+  const { doc, toasts } = fakeWorld();
+  stackThree(toasts);
+  toasts.setCollapsed(true);
+  moreOf(doc).focus();
+  moreOf(doc).click();
+  assert.equal(moreOf(doc).hidden, true);
+  assert.equal(doc.activeElement, collapseOf(doc), 'expanding from +N more leaves focus on the control beside it');
+});

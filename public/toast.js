@@ -101,7 +101,10 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     stack.addEventListener('mouseleave', () => { if (!stack.matches?.(':focus-within')) hold(false)(); });
     // Keyboard focus holds them too; a mouse click on Details does not, or the
     // stack would stay frozen until the human clicked somewhere else.
-    stack.addEventListener('focusin', (e) => { if (e.target.matches?.(':focus-visible')) hold(true)(); });
+    stack.addEventListener('focusin', (e) => {
+      if (e.target.matches?.(':focus-visible')) hold(true)();
+      if (collapsed && live.length) place();
+    });
     stack.addEventListener('focusout', (e) => {
       if (stack.contains?.(e.relatedTarget)) return;
       if (!stack.matches?.(':hover')) hold(false)();
@@ -126,6 +129,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
   // a top-layer element opened after it.
   function place(raise = false) {
     const el = root();
+    const active = document.activeElement;
     const hiddenCount = showNewest();
     clearButton.hidden = live.length < 2;
     snoozeAllButton.hidden = clearButton.hidden || !snoozeHandlers;
@@ -138,6 +142,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     moreButton.setAttribute('aria-label', `Show ${hiddenCount} more message${hiddenCount === 1 ? '' : 's'}`);
     moreButton.setAttribute('aria-expanded', 'false');
     head.hidden = clearButton.hidden && snoozeAllButton.hidden && collapseButton.hidden && moreButton.hidden;
+    keepFocus(active);
     const open = () => el.matches?.(':popover-open');
     if (!live.length) { held = false; stopWatching(); if (open()) el.hidePopover(); return; }
     watch();
@@ -167,13 +172,20 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     return hiddenCount;
   }
 
+  // A head control that disappears while focused hands focus to one that
+  // stays: another head control, or else the newest card's ×.
+  function keepFocus(active) {
+    if (![moreButton, collapseButton, snoozeAllButton, clearButton].includes(active)) return;
+    if (!active.hidden && !head.hidden) return;
+    const next = head.hidden ? live.at(-1)?.closeButton : [collapseButton, clearButton, snoozeAllButton].find((b) => !b.hidden);
+    next?.focus?.();
+  }
+
   function setCollapsed(value) {
     collapsed = !!value;
     try { storage?.setItem(COLLAPSED_KEY, String(collapsed)); } catch {}
     if (!stack) return;
-    const refocus = !collapsed && document.activeElement === moreButton;
     place();
-    if (refocus) collapseButton.focus?.();
     scrollToNewest();
   }
 
@@ -350,6 +362,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     const close = button('toast-close', '×', () => dismiss(t));
     close.setAttribute('aria-label', 'Dismiss');
     el.append(close);
+    t.closeButton = close;
     if (clocked) {
       const clock = button('toast-close toast-snooze', '', () => snoozeOne(t));
       clock.innerHTML = CLOCK_ICON;

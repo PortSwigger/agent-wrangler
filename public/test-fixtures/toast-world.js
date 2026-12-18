@@ -16,6 +16,13 @@ export function fakeWorld({ position = 'bottom-right', storage = null } = {}) {
       addEventListener(t, fn) { (el.listeners[t] ||= []).push(fn); },
       fire(t, e = {}) { for (const fn of el.listeners[t] || []) fn({ stopPropagation() {}, ...e }); },
       click() { el.fire('click'); },
+      contains(n) { for (; n; n = n.parentNode) if (n === el) return true; return false; },
+      focus() {
+        const from = doc.activeElement;
+        doc.activeElement = el;
+        for (let n = from; n; n = n.parentNode) n.fire?.('focusout', { target: from, relatedTarget: el });
+        for (let n = el; n; n = n.parentNode) n.fire('focusin', { target: el });
+      },
       matches: (sel) => (sel === ':popover-open' ? el.popoverOpen : false),
       showPopover() { el.popoverOpen = true; el.shows++; },
       hidePopover() { el.popoverOpen = false; },
