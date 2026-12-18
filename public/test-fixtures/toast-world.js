@@ -2,7 +2,7 @@ import { createToasts } from '../toast.js';
 
 // Just enough DOM for the stack: elements with children, classes, attributes,
 // listeners and a popover state, plus a manual clock.
-export function fakeWorld({ position = 'bottom-right' } = {}) {
+export function fakeWorld({ position = 'bottom-right', storage = null } = {}) {
   const make = (tag) => {
     const classes = new Set();
     const el = {
@@ -16,6 +16,13 @@ export function fakeWorld({ position = 'bottom-right' } = {}) {
       addEventListener(t, fn) { (el.listeners[t] ||= []).push(fn); },
       fire(t, e = {}) { for (const fn of el.listeners[t] || []) fn({ stopPropagation() {}, ...e }); },
       click() { el.fire('click'); },
+      contains(n) { for (; n; n = n.parentNode) if (n === el) return true; return false; },
+      focus() {
+        const from = doc.activeElement;
+        doc.activeElement = el;
+        for (let n = from; n; n = n.parentNode) n.fire?.('focusout', { target: from, relatedTarget: el });
+        for (let n = el; n; n = n.parentNode) n.fire('focusin', { target: el });
+      },
       matches: (sel) => (sel === ':popover-open' ? el.popoverOpen : false),
       showPopover() { el.popoverOpen = true; el.shows++; },
       hidePopover() { el.popoverOpen = false; },
@@ -47,5 +54,5 @@ export function fakeWorld({ position = 'bottom-right' } = {}) {
       t = end;
     },
   };
-  return { doc, clock, toasts: createToasts({ document: doc, position, ...clock }) };
+  return { doc, clock, toasts: createToasts({ document: doc, position, storage, ...clock }) };
 }

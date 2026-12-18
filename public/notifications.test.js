@@ -11,7 +11,14 @@ const fakeDocument = () => {
   return doc;
 };
 const cards = (doc) => (doc.body.children[0]?.children.find((c) => c.classList.contains('toast-list'))?.children || []).filter((c) => c.classList.contains('toast'));
-const find = (el, cls) => el.children.find((c) => c.className.split(' ').includes(cls));
+const find = (el, cls) => {
+  for (const c of el.children) {
+    if (c.className.split(' ').includes(cls)) return c;
+    const inner = find(c, cls);
+    if (inner) return inner;
+  }
+  return undefined;
+};
 const buttons = (card) => find(card, 'toast-actions').children.filter((c) => !c.hidden);
 
 test('cards stack in order and each resolves with its own clicked action', async () => {
@@ -104,7 +111,7 @@ test('Clear all dismisses mixed notices and all replacement waiters without taki
   assert.equal(doc.body.children.length, 1);
   assert.equal(toasts.count(), 3);
   const clear = find(find(doc.body.children[0], 'toast-head'), 'toast-clear');
-  assert.equal(clear.textContent, 'Clear all');
+  assert.equal(clear.attrs['aria-label'], 'Clear all');
   assert.equal(clear.hidden, false);
   assert.equal(clear.attrs.type ?? clear.type, 'button');
   clear.click();
