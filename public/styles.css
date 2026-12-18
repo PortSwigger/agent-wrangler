@@ -426,7 +426,7 @@ body.dragging { user-select: none; cursor: col-resize; }
 .sess-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 /* "Actions" overflow button — a bordered pill (kebab glyph + label) that opens
    the session-action menu. The eight inline icons collapsed into this one entry. */
-.toast-clear, .toast-snooze-all, .sess-actions-btn { height: 26px; padding: 0 10px 0 9px; display: inline-flex; align-items: center; font: inherit; font-size: 12px; font-weight: 500; }
+.toast-clear, .toast-snooze-all, .toast-collapse, .toast-more-count, .sess-actions-btn { height: 26px; padding: 0 10px 0 9px; display: inline-flex; align-items: center; font: inherit; font-size: 12px; font-weight: 500; }
 .sess-actions-btn { gap: 5px; background: transparent; border: 1px solid var(--border); color: var(--fg-muted); border-radius: 7px; cursor: pointer; }
 .sess-actions-btn:hover { color: var(--fg); background: var(--surface-2); }
 .sess-actions-btn svg { width: 15px; height: 15px; fill: currentColor; }
@@ -1291,12 +1291,13 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
   border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); color: var(--fg); cursor: pointer;
 }
-.toast-snooze-all {
+.toast-snooze-all, .toast-collapse, .toast-more-count {
   z-index: 1; flex-shrink: 0; pointer-events: auto;
   border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); color: var(--fg); cursor: pointer;
 }
-.toast-clear[hidden], .toast-snooze-all[hidden] { display: none; }
+.toast-clear[hidden], .toast-snooze-all[hidden], .toast-collapse[hidden], .toast-more-count[hidden], .toast[hidden] { display: none; }
+.toast-more-count { font-weight: 700; }
 #toast button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .toast {
   --toast-accent: var(--accent);

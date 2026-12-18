@@ -2,7 +2,7 @@ import { createToasts } from '../toast.js';
 
 // Just enough DOM for the stack: elements with children, classes, attributes,
 // listeners and a popover state, plus a manual clock.
-export function fakeWorld({ position = 'bottom-right' } = {}) {
+export function fakeWorld({ position = 'bottom-right', storage = null } = {}) {
   const make = (tag) => {
     const classes = new Set();
     const el = {
@@ -47,5 +47,5 @@ export function fakeWorld({ position = 'bottom-right' } = {}) {
       t = end;
     },
   };
-  return { doc, clock, toasts: createToasts({ document: doc, position, ...clock }) };
+  return { doc, clock, toasts: createToasts({ document: doc, position, storage, ...clock }) };
 }

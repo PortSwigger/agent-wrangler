@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createToasts, MAX_TOASTS, SEVERITY_MS } from './toast.js';
+import { createToasts, MAX_TOASTS, SEVERITY_MS, COLLAPSED_KEY } from './toast.js';
 import { fakeWorld } from './test-fixtures/toast-world.js';
 
 const stackOf = (doc) => doc.body.children.find((c) => c.attrs.popover === 'manual');
@@ -557,7 +557,7 @@ test('one notification shows a clock and no header buttons; two show Snooze all 
   assert.equal(clear.hidden, false);
   assert.equal(snoozeAll.hidden, false, 'Snooze all shows exactly when Clear all does');
   assert.equal(snoozeAll.title, 'Snooze for 5 minutes');
-  assert.deepEqual(headOf(doc).children.map((c) => c.className), ['toast-snooze-all', 'toast-clear']);
+  assert.deepEqual(headOf(doc).children.map((c) => c.className), ['toast-more-count', 'toast-collapse', 'toast-snooze-all', 'toast-clear']);
 });
 
 test('Snooze all hands over snooze values, holds every other clocked toast, and leaves feedback on screen', () => {
@@ -666,4 +666,185 @@ test('Snooze all holds persistent notifications, keeps them pending, and release
   assert.deepEqual(shown(doc), ['Allow A (updated)?', 'Allow C?']);
   toasts.releaseHeld();
   assert.equal(toasts.count(), 2, 'releasing twice shows nothing twice');
+});
+
+const memoryStorage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), m }; };
+const cards = (doc) => (listOf(doc)?.children || []).filter((c) => c.classList.contains('toast'));
+const visible = (doc) => cards(doc).filter((c) => !c.hidden).map((c) => c.children[0].textContent);
+const collapseOf = (doc) => part(headOf(doc), 'toast-collapse');
+const moreOf = (doc) => part(headOf(doc), 'toast-more-count');
+const stackThree = (toasts) => {
+  toasts.showPersistent('a', { title: 'Allow A?', actions: [], onDismiss() {} });
+  toasts.show('Schedule failed', true);
+  toasts.showPersistent('b', { title: 'Allow B?', actions: [], onDismiss() {} });
+};
+
+test('the collapse control appears with two or more cards, labelled and with aria-expanded', () => {
+  const { doc, toasts } = fakeWorld();
+  toasts.show('Only one', true);
+  assert.equal(collapseOf(doc).hidden, true);
+  assert.equal(moreOf(doc).hidden, true);
+  toasts.show('Two', true);
+  const collapse = collapseOf(doc);
+  assert.equal(collapse.hidden, false);
+  assert.equal(collapse.textContent, 'Collapse');
+  assert.equal(collapse.attrs['aria-expanded'], 'true');
+  assert.equal(collapse.attrs['aria-controls'], listOf(doc).id);
+  assert.equal(collapse.tag, 'button');
+  assert.equal(moreOf(doc).hidden, true, 'no count while expanded');
+});
+
+test('collapsed shows only the newest card with a +N more count; the count or the control expands', () => {
+  for (const position of ['top-right', 'bottom-right']) {
+    for (const expander of [moreOf, collapseOf]) {
+      const { doc, toasts } = fakeWorld({ position });
+      stackThree(toasts);
+      collapseOf(doc).click();
+      assert.equal(toasts.collapsed(), true);
+      assert.deepEqual(visible(doc), ['Allow B?']);
+      assert.equal(toasts.count(), 3, 'hidden cards are still up');
+      const more = moreOf(doc);
+      assert.equal(more.hidden, false);
+      assert.equal(more.textContent, '+2 more');
+      assert.equal(more.attrs['aria-label'], 'Show 2 more messages');
+      assert.equal(more.attrs['aria-expanded'], 'false');
+      assert.equal(collapseOf(doc).textContent, 'Show all');
+      assert.equal(collapseOf(doc).attrs['aria-expanded'], 'false');
+      expander(doc).click();
+      assert.equal(toasts.collapsed(), false);
+      assert.equal(visible(doc).length, 3);
+      assert.equal(moreOf(doc).hidden, true);
+      assert.equal(collapseOf(doc).attrs['aria-expanded'], 'true');
+    }
+  }
+});
+
+test('a new card arriving while collapsed becomes the visible one', () => {
+  const { doc, toasts } = fakeWorld();
+  toasts.setCollapsed(true);
+  toasts.show('First', true);
+  assert.deepEqual(visible(doc), ['First']);
+  assert.equal(moreOf(doc).hidden, true);
+  toasts.showPersistent('a', { title: 'Allow A?', actions: [], onDismiss() {} });
+  assert.deepEqual(visible(doc), ['Allow A?']);
+  assert.equal(moreOf(doc).textContent, '+1 more');
+  assert.equal(moreOf(doc).attrs['aria-label'], 'Show 1 more message');
+});
+
+test('dismissing, snoozing or answering the visible card reveals the next newest', () => {
+  const { doc, clock, toasts } = fakeWorld();
+  toasts.setSnoozeHandlers(handlers());
+  const answered = [];
+  toasts.show('Oldest', true);
+  toasts.showPersistent('a', { title: 'Allow A?', actions: [{ label: 'Yes', onClick: () => answered.push('a') }], onDismiss() {} });
+  toasts.show('Middle', true);
+  toasts.show('Newest', 'info');
+  toasts.setCollapsed(true);
+  assert.deepEqual(visible(doc), ['Newest']);
+  clock.advance(SEVERITY_MS.info);
+  assert.deepEqual(visible(doc), ['Middle'], 'expiry reveals the next');
+  part(cards(doc).find((c) => !c.hidden), 'toast-snooze').click();
+  assert.deepEqual(visible(doc), ['Allow A?'], 'snooze reveals the next');
+  actionsOf(cards(doc).find((c) => !c.hidden))[0].click();
+  assert.deepEqual(answered, ['a']);
+  assert.deepEqual(visible(doc), ['Oldest'], 'answering reveals the next');
+  assert.equal(moreOf(doc).hidden, true);
+  assert.equal(collapseOf(doc).hidden, true, 'one card needs no control');
+  part(cards(doc)[0], 'toast-close').click();
+  assert.equal(toasts.count(), 0);
+});
+
+test('a hidden transient toast keeps its lifetime until it is revealed, even across hover', () => {
+  const { doc, clock, toasts } = fakeWorld();
+  toasts.setCollapsed(true);
+  toasts.show('Saved', 'success');
+  clock.advance(1000);
+  toasts.showPersistent('a', { title: 'Allow A?', actions: [], onDismiss() {} });
+  clock.advance(60000);
+  stackOf(doc).fire('mouseenter');
+  stackOf(doc).fire('mouseleave');
+  clock.advance(60000);
+  assert.equal(toasts.count(), 2, 'not expired while hidden');
+  assert.equal(moreOf(doc).textContent, '+1 more');
+  toasts.dismissPersistent('a');
+  assert.deepEqual(visible(doc), ['Saved']);
+  clock.advance(SEVERITY_MS.success - 1000 - 1);
+  assert.deepEqual(visible(doc), ['Saved']);
+  clock.advance(1);
+  assert.equal(toasts.count(), 0, 'resumes with what was left');
+});
+
+test('expanding resumes the timers of cards that were hidden', () => {
+  const { doc, clock, toasts } = fakeWorld();
+  toasts.setCollapsed(true);
+  toasts.show('Saved', 'success');
+  toasts.show('Other', 'error');
+  clock.advance(60000);
+  assert.equal(toasts.count(), 2);
+  moreOf(doc).click();
+  clock.advance(SEVERITY_MS.success);
+  assert.deepEqual(visible(doc), ['Other']);
+});
+
+test('Clear all and Snooze all still act on hidden cards', () => {
+  const { doc, toasts } = fakeWorld();
+  toasts.setSnoozeHandlers(handlers());
+  stackThree(toasts);
+  toasts.setCollapsed(true);
+  part(headOf(doc), 'toast-snooze-all').click();
+  assert.equal(toasts.count(), 0);
+  const second = fakeWorld();
+  stackThree(second.toasts);
+  second.toasts.setCollapsed(true);
+  part(headOf(second.doc), 'toast-clear').click();
+  assert.equal(second.toasts.count(), 0);
+});
+
+test('the collapse choice is remembered across reloads and survives a position change', () => {
+  const storage = memoryStorage();
+  const first = fakeWorld({ storage });
+  stackThree(first.toasts);
+  collapseOf(first.doc).click();
+  assert.equal(storage.getItem(COLLAPSED_KEY), 'true');
+  const second = fakeWorld({ storage });
+  assert.equal(second.toasts.collapsed(), true);
+  stackThree(second.toasts);
+  assert.deepEqual(visible(second.doc), ['Allow B?']);
+  second.toasts.setPosition('top-right');
+  assert.deepEqual(visible(second.doc), ['Allow B?']);
+  assert.equal(moreOf(second.doc).textContent, '+2 more');
+  moreOf(second.doc).click();
+  assert.equal(storage.getItem(COLLAPSED_KEY), 'false');
+  assert.equal(fakeWorld({ storage }).toasts.collapsed(), false);
+  const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const third = fakeWorld({ storage: broken });
+  assert.equal(third.toasts.collapsed(), false);
+  stackThree(third.toasts);
+  third.toasts.setCollapsed(true);
+  assert.deepEqual(visible(third.doc), ['Allow B?']);
+});
+
+test('a card holding keyboard focus stays shown when a newer one arrives while collapsed', () => {
+  const { doc, toasts } = fakeWorld();
+  toasts.setCollapsed(true);
+  toasts.show('First', true);
+  const close = part(cards(doc)[0], 'toast-close');
+  doc.activeElement = close;
+  for (const c of cards(doc)) c.contains = (n) => c.children.includes(n);
+  toasts.show('Second', true);
+  assert.deepEqual(visible(doc).sort(), ['First', 'Second']);
+  assert.equal(moreOf(doc).hidden, true);
+  doc.activeElement = null;
+  stackOf(doc).fire('focusout', { relatedTarget: null });
+  assert.deepEqual(visible(doc), ['Second']);
+});
+
+test('hidden cards and the new controls are styled to hide and to take pointer input', () => {
+  const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.toast\[hidden\][^{]*\{ display: none; \}|[^{]*\.toast\[hidden\] \{ display: none; \}/);
+  for (const cls of ['toast-collapse', 'toast-more-count']) {
+    assert.match(css, new RegExp(`\\.${cls}\\[hidden\\][^{]*\\{ display: none; \\}`));
+    const rule = css.match(new RegExp(`[^}]*\\.${cls}[^{]*\\{[^}]*pointer-events: auto;`));
+    assert.ok(rule, `${cls} takes pointer input`);
+  }
 });

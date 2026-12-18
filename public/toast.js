@@ -24,6 +24,12 @@
 // releaseHeld() shows what Snooze all held.
 // Long text is clamped to three lines, with Details to read the rest.
 //
+// With two or more cards the head offers Collapse: only the newest card stays
+// on screen, with a "+N more" button beside it, and dismissing, snoozing or
+// answering that card reveals the next newest. Hidden cards are still live
+// (Clear all and Snooze all act on them) and a hidden transient toast's
+// lifetime is paused, so none expires unseen. The choice is kept in `storage`.
+//
 // The stack is a manual popover, so it is drawn in the top layer. A modal
 // <dialog> makes everything outside it inert, so while one is open the stack is
 // moved inside the topmost one and re-shown, which puts it above that dialog
@@ -40,12 +46,21 @@ function severityOf(isErr, opts) {
 
 import { CLOCK_ICON } from './icons.js';
 
-export function createToasts({ document, position = 'top-right', setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout, now = () => Date.now() }) {
+export const COLLAPSED_KEY = 'wrangler.toastsCollapsed';
+
+function defaultStorage(document) {
+  try { return document.defaultView?.localStorage ?? null; } catch { return null; }
+}
+
+export function createToasts({ document, position = 'top-right', setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout, now = () => Date.now(), storage = defaultStorage(document) }) {
   const live = []; // oldest first: { el, id, key, rank, remaining, started, timer }
   const modals = []; // open modal dialogs, in the order they opened
   let stack = null;
   let clearButton = null;
   let snoozeAllButton = null;
+  let collapseButton = null;
+  let moreButton = null;
+  let collapsed = (() => { try { return storage?.getItem(COLLAPSED_KEY) === 'true'; } catch { return false; } })();
   let head = null;
   let snoozeHandlers = null;
   const parked = []; // snoozed here, oldest first: { persistent, id, key, options | args, remaining, timer }
@@ -71,11 +86,15 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     stack.setAttribute('data-position', position);
     clearButton = button('toast-clear', 'Clear all', clear);
     snoozeAllButton = button('toast-snooze-all', 'Snooze all', snoozeAll);
-    head = document.createElement('div');
-    head.className = 'toast-head';
-    head.append(snoozeAllButton, clearButton);
+    collapseButton = button('toast-collapse', 'Collapse', () => setCollapsed(!collapsed));
+    moreButton = button('toast-more-count', '', () => setCollapsed(false));
     list = document.createElement('div');
     list.className = 'toast-list';
+    list.id = 'toast-list';
+    for (const b of [collapseButton, moreButton]) b.setAttribute('aria-controls', list.id);
+    head = document.createElement('div');
+    head.className = 'toast-head';
+    head.append(moreButton, collapseButton, snoozeAllButton, clearButton);
     stack.append(...(position === 'top-right' ? [head, list] : [list, head]));
     const hold = (on) => () => { held = on; for (const t of live) (on ? pause : run)(t); };
     stack.addEventListener('mouseenter', hold(true));
@@ -83,7 +102,11 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     // Keyboard focus holds them too; a mouse click on Details does not, or the
     // stack would stay frozen until the human clicked somewhere else.
     stack.addEventListener('focusin', (e) => { if (e.target.matches?.(':focus-visible')) hold(true)(); });
-    stack.addEventListener('focusout', (e) => { if (!stack.contains?.(e.relatedTarget) && !stack.matches?.(':hover')) hold(false)(); });
+    stack.addEventListener('focusout', (e) => {
+      if (stack.contains?.(e.relatedTarget)) return;
+      if (!stack.matches?.(':hover')) hold(false)();
+      if (collapsed && live.length) place();
+    });
     // Inside a dialog, a click on a toast is not a click on the dialog's content
     // (some close on an outside click).
     for (const type of ['click', 'pointerdown', 'mousedown']) stack.addEventListener(type, (e) => e.stopPropagation());
@@ -103,10 +126,18 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
   // a top-layer element opened after it.
   function place(raise = false) {
     const el = root();
+    const hiddenCount = showNewest();
     clearButton.hidden = live.length < 2;
     snoozeAllButton.hidden = clearButton.hidden || !snoozeHandlers;
     if (snoozeHandlers) snoozeAllButton.title = snoozeHandlers.title();
-    head.hidden = clearButton.hidden && snoozeAllButton.hidden;
+    collapseButton.hidden = live.length < 2;
+    collapseButton.textContent = collapsed ? 'Show all' : 'Collapse';
+    collapseButton.setAttribute('aria-expanded', String(!collapsed));
+    moreButton.hidden = !hiddenCount;
+    moreButton.textContent = `+${hiddenCount} more`;
+    moreButton.setAttribute('aria-label', `Show ${hiddenCount} more message${hiddenCount === 1 ? '' : 's'}`);
+    moreButton.setAttribute('aria-expanded', 'false');
+    head.hidden = clearButton.hidden && snoozeAllButton.hidden && collapseButton.hidden && moreButton.hidden;
     const open = () => el.matches?.(':popover-open');
     if (!live.length) { held = false; stopWatching(); if (open()) el.hidePopover(); return; }
     watch();
@@ -117,6 +148,33 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     scheduleLayout();
     // Re-showing restarts CSS animations: start each bar where its timer is.
     for (const t of live) if (t.bar) t.bar.style.animationDelay = `${-(t.duration - left(t))}ms`;
+  }
+
+  // Collapsed: only the newest card is shown, plus any card holding focus so
+  // a new arrival never pulls it from under the keyboard. A hidden card's
+  // timer waits; a revealed one resumes with the time it had left.
+  function showNewest() {
+    const focused = document.activeElement;
+    let hiddenCount = 0;
+    for (const t of live) {
+      const hide = collapsed && t !== live.at(-1) && !(focused && t.el.contains?.(focused));
+      if (hide) hiddenCount++;
+      if (t.el.hidden === hide) continue;
+      t.el.hidden = hide;
+      if (hide) pause(t);
+      else { run(t); t.measure?.(); }
+    }
+    return hiddenCount;
+  }
+
+  function setCollapsed(value) {
+    collapsed = !!value;
+    try { storage?.setItem(COLLAPSED_KEY, String(collapsed)); } catch {}
+    if (!stack) return;
+    const refocus = !collapsed && document.activeElement === moreButton;
+    place();
+    if (refocus) collapseButton.focus?.();
+    scrollToNewest();
   }
 
   function scheduleLayout() {
@@ -144,7 +202,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
   }
 
   function run(t) {
-    if (held || t.timer != null || !Number.isFinite(t.remaining)) return;
+    if (held || t.el?.hidden || t.timer != null || !Number.isFinite(t.remaining)) return;
     t.started = now();
     t.timer = later(() => dismiss(t), Math.max(0, t.remaining));
   }
@@ -417,7 +475,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     const t = live.find((x) => !!x.persistent === persistent && x.id === id);
     if (t) dismiss(t);
   };
-  return { show, showPersistent, setPosition, setSnoozeHandlers, releaseHeld, dismiss: dismissId, dismissPersistent: (id) => dismissId(id, true), count: () => live.length, clear };
+  return { show, showPersistent, setPosition, setSnoozeHandlers, releaseHeld, setCollapsed, collapsed: () => collapsed, dismiss: dismissId, dismissPersistent: (id) => dismissId(id, true), count: () => live.length, clear };
 }
 
 const shared = new WeakMap();

@@ -2891,7 +2891,11 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   withdrawn. Showing an `id` that is already up updates it in place.
   `api.ui.withdraw(id)` takes one down. Ids are per extension, and an extension's
   cards are removed when it is turned off. Persistent cards do not count towards
-  the transient toast limit and are never evicted. The stack defaults to top-right;
+  the transient toast limit and are never evicted. With two or more cards up, the
+  human can collapse the stack to show only the newest card with a "+N more" count.
+  A card hidden this way is still up and still resolves as usual, and the next newest
+  shows when the visible one is answered, dismissed or snoozed. The choice is kept
+  for this browser. The stack defaults to top-right;
   core **Settings → Appearance → Notification position** can move it to bottom-right for
   this browser. Newest messages sit nearest the chosen corner, about 12px from the
   viewport edges, including while dialogs open or close. They can cover board or
