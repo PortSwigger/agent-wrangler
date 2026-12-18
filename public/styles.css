@@ -1309,7 +1309,7 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
 .toast {
   --toast-accent: var(--accent);
   pointer-events: auto;
-  position: relative; box-sizing: border-box; max-width: 100%; min-width: min(200px, 100%); flex-shrink: 0;
+  position: relative; box-sizing: border-box; max-width: 100%; min-width: min(200px, calc(100vw - 24px)); flex-shrink: 0;
   display: flow-root; padding: 13px 12px 9px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
   background: var(--surface); color: var(--fg); box-shadow: 0 3px 6px var(--shadow), 0 8px 20px var(--shadow);
 }
@@ -1327,6 +1327,11 @@ body.system-banner-open { padding-top: var(--system-banner-h, 30px); }
 /* About three lines; Details lifts the clamp. overflow: clip (not hidden)
    keeps the text flowing around the floated controls. */
 .toast-text { white-space: pre-line; overflow-wrap: anywhere; max-height: 4.35em; overflow: clip; }
+/* A float beside non-BFC text doesn't count toward the card's fit-content
+   width, so a collapsed stack sized itself too narrow and broke short words.
+   This empty, zero-height float matches the controls' width so it counts. */
+.toast-text::before { content: ''; float: right; width: 30px; height: 0; }
+.toast-snoozable .toast-text::before { width: 58px; }
 .toast.expanded .toast-text { max-height: 40vh; overflow-y: auto; }
 .toast-details {
   clear: right; margin-top: 6px; padding-top: 6px; border-top: 1px solid currentColor;

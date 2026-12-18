@@ -958,6 +958,9 @@ test('the clock and × float in the top-right corner; text wraps beside them and
   assert.match(rule('.toast-controls'), /float: right;/);
   assert.match(rule('.toast-text'), /overflow: clip;/, 'clip, not hidden, so the title still flows around the float');
   assert.doesNotMatch(rule('.toast-text'), /-webkit-box|display:/);
+  assert.match(rule('.toast-text::before'), /float: right; width: 30px; height: 0;/, 'counts the × in the fit-content width');
+  assert.match(rule('.toast-snoozable .toast-text::before'), /width: 58px;/, 'and the clock beside it');
+  assert.match(rule('.toast'), /min-width: min\(200px, calc\(100vw - 24px\)\)/, 'a % floor is cyclic in the fit-content popover');
   assert.match(rule('.toast-actions'), /clear: right;.*justify-content: flex-end;/);
   assert.match(rule('.toast-details'), /clear: right;/);
   assert.doesNotMatch(rule('.toast-close'), /position: absolute/);
