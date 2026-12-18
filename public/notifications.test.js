@@ -104,7 +104,7 @@ test('Clear all dismisses mixed notices and all replacement waiters without taki
   assert.equal(doc.body.children.length, 1);
   assert.equal(toasts.count(), 3);
   const clear = find(find(doc.body.children[0], 'toast-head'), 'toast-clear');
-  assert.equal(clear.textContent, 'Clear all');
+  assert.equal(clear.attrs['aria-label'], 'Clear all');
   assert.equal(clear.hidden, false);
   assert.equal(clear.attrs.type ?? clear.type, 'button');
   clear.click();

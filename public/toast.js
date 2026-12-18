@@ -24,11 +24,13 @@
 // releaseHeld() shows what Snooze all held.
 // Long text is clamped to three lines, with Details to read the rest.
 //
-// With two or more cards the head offers Collapse: only the newest card stays
-// on screen, with a "+N more" button beside it, and dismissing, snoozing or
-// answering that card reveals the next newest. Hidden cards are still live
-// (Clear all and Snooze all act on them) and a hidden transient toast's
-// lifetime is paused, so none expires unseen. The choice is kept in `storage`.
+// With two or more cards the head's icon buttons are collapse, snooze all and
+// clear all. Collapsed, only the newest card stays on screen (the arrow button
+// flips it to the oldest), with a "+N" pill on its edge that expands the stack;
+// dismissing, snoozing or answering that card reveals the next. Hidden cards
+// are still live (Clear all and Snooze all act on them) and a hidden transient
+// toast's lifetime is paused, so none expires unseen. Both choices are kept in
+// `storage`.
 //
 // The stack is a manual popover, so it is drawn in the top layer. A modal
 // <dialog> makes everything outside it inert, so while one is open the stack is
@@ -44,9 +46,10 @@ function severityOf(isErr, opts) {
   return opts?.severity in SEVERITY_MS ? opts.severity : 'info';
 }
 
-import { CLOCK_ICON } from './icons.js';
+import { CLOCK_ICON, X_ICON, CHEVRONS_DOWN_UP_ICON, CHEVRONS_UP_DOWN_ICON, ARROW_DOWN_UP_ICON } from './icons.js';
 
 export const COLLAPSED_KEY = 'wrangler.toastsCollapsed';
+export const OLDEST_KEY = 'wrangler.toastsShowOldest';
 
 function defaultStorage(document) {
   try { return document.defaultView?.localStorage ?? null; } catch { return null; }
@@ -59,8 +62,12 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
   let clearButton = null;
   let snoozeAllButton = null;
   let collapseButton = null;
-  let moreButton = null;
-  let collapsed = (() => { try { return storage?.getItem(COLLAPSED_KEY) === 'true'; } catch { return false; } })();
+  let orderButton = null;
+  let countButton = null;
+  const stored = (key) => { try { return storage?.getItem(key) === 'true'; } catch { return false; } };
+  const store = (key, value) => { try { storage?.setItem(key, String(value)); } catch {} };
+  let collapsed = stored(COLLAPSED_KEY);
+  let oldest = stored(OLDEST_KEY);
   let head = null;
   let snoozeHandlers = null;
   const parked = []; // snoozed here, oldest first: { persistent, id, key, options | args, remaining, timer }
@@ -84,18 +91,19 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     stack.setAttribute('role', 'region');
     stack.setAttribute('aria-label', 'Messages');
     stack.setAttribute('data-position', position);
-    clearButton = button('toast-clear', 'Clear all', clear);
-    snoozeAllButton = button('toast-snooze-all', 'Snooze all', snoozeAll);
-    collapseButton = button('toast-collapse', 'Collapse', () => setCollapsed(!collapsed));
-    moreButton = button('toast-more-count', '', () => setCollapsed(false));
+    clearButton = iconButton('toast-clear', X_ICON, 'Clear all', clear);
+    snoozeAllButton = iconButton('toast-snooze-all', CLOCK_ICON, 'Snooze all', snoozeAll);
+    collapseButton = iconButton('toast-collapse', '', '', () => setCollapsed(!collapsed));
+    orderButton = iconButton('toast-order', ARROW_DOWN_UP_ICON, '', () => setOldest(!oldest));
+    countButton = button('toast-count', '', () => setCollapsed(false));
     list = document.createElement('div');
     list.className = 'toast-list';
     list.id = 'toast-list';
-    for (const b of [collapseButton, moreButton]) b.setAttribute('aria-controls', list.id);
+    for (const b of [collapseButton, orderButton, countButton]) b.setAttribute('aria-controls', list.id);
     head = document.createElement('div');
     head.className = 'toast-head';
-    head.append(moreButton, collapseButton, snoozeAllButton, clearButton);
-    stack.append(...(position === 'top-right' ? [head, list] : [list, head]));
+    head.append(orderButton, collapseButton, snoozeAllButton, clearButton);
+    stack.append(...arranged());
     const hold = (on) => () => { held = on; for (const t of live) (on ? pause : run)(t); };
     stack.addEventListener('mouseenter', hold(true));
     stack.addEventListener('mouseleave', () => { if (!stack.matches?.(':focus-within')) hold(false)(); });
@@ -130,18 +138,23 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
   function place(raise = false) {
     const el = root();
     const active = document.activeElement;
-    const hiddenCount = showNewest();
+    const hiddenCount = showOne();
+    const more = `${hiddenCount} more message${hiddenCount === 1 ? '' : 's'}`;
     clearButton.hidden = live.length < 2;
     snoozeAllButton.hidden = clearButton.hidden || !snoozeHandlers;
-    if (snoozeHandlers) snoozeAllButton.title = snoozeHandlers.title();
+    if (snoozeHandlers) label(snoozeAllButton, `Snooze all: ${snoozeHandlers.title().replace(/^\w/, (c) => c.toLowerCase())}`);
     collapseButton.hidden = live.length < 2;
-    collapseButton.textContent = collapsed ? 'Show all' : 'Collapse';
+    collapseButton.innerHTML = collapsed ? CHEVRONS_UP_DOWN_ICON : CHEVRONS_DOWN_UP_ICON;
+    label(collapseButton, collapsed ? (hiddenCount ? `Show all (${more})` : 'Show all') : `Collapse to the ${oldest ? 'oldest' : 'newest'} message`);
     collapseButton.setAttribute('aria-expanded', String(!collapsed));
-    moreButton.hidden = !hiddenCount;
-    moreButton.textContent = `+${hiddenCount} more`;
-    moreButton.setAttribute('aria-label', `Show ${hiddenCount} more message${hiddenCount === 1 ? '' : 's'}`);
-    moreButton.setAttribute('aria-expanded', 'false');
-    head.hidden = clearButton.hidden && snoozeAllButton.hidden && collapseButton.hidden && moreButton.hidden;
+    orderButton.hidden = !collapsed || live.length < 2;
+    label(orderButton, oldest ? 'Showing the oldest message: show the newest' : 'Showing the newest message: show the oldest');
+    orderButton.setAttribute('aria-pressed', String(oldest));
+    countButton.hidden = !hiddenCount;
+    countButton.textContent = `+${hiddenCount}`;
+    label(countButton, `Show ${more}`);
+    countButton.setAttribute('aria-expanded', 'false');
+    head.hidden = clearButton.hidden && snoozeAllButton.hidden && collapseButton.hidden;
     keepFocus(active);
     const open = () => el.matches?.(':popover-open');
     if (!live.length) { held = false; stopWatching(); if (open()) el.hidePopover(); return; }
@@ -155,14 +168,16 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     for (const t of live) if (t.bar) t.bar.style.animationDelay = `${-(t.duration - left(t))}ms`;
   }
 
-  // Collapsed: only the newest card is shown, plus any card holding focus so
-  // a new arrival never pulls it from under the keyboard. A hidden card's
-  // timer waits; a revealed one resumes with the time it had left.
-  function showNewest() {
+  // Collapsed: only the newest card (or the oldest, when flipped) is shown,
+  // plus any card holding focus so a new arrival never pulls it from under the
+  // keyboard. A hidden card's timer waits; a revealed one resumes with the time
+  // it had left.
+  function showOne() {
     const focused = document.activeElement;
+    const shown = oldest ? live[0] : live.at(-1);
     let hiddenCount = 0;
     for (const t of live) {
-      const hide = collapsed && t !== live.at(-1) && !(focused && t.el.contains?.(focused));
+      const hide = collapsed && t !== shown && !(focused && t.el.contains?.(focused));
       if (hide) hiddenCount++;
       if (t.el.hidden === hide) continue;
       t.el.hidden = hide;
@@ -175,18 +190,29 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
   // A head control that disappears while focused hands focus to one that
   // stays: another head control, or else the newest card's ×.
   function keepFocus(active) {
-    if (![moreButton, collapseButton, snoozeAllButton, clearButton].includes(active)) return;
-    if (!active.hidden && !head.hidden) return;
-    const next = head.hidden ? live.at(-1)?.closeButton : [collapseButton, clearButton, snoozeAllButton].find((b) => !b.hidden);
+    if (![countButton, orderButton, collapseButton, snoozeAllButton, clearButton].includes(active)) return;
+    if (!active.hidden && (active === countButton || !head.hidden)) return;
+    const next = head.hidden ? live.find((t) => !t.el.hidden)?.closeButton : [collapseButton, clearButton, snoozeAllButton].find((b) => !b.hidden);
     next?.focus?.();
   }
 
   function setCollapsed(value) {
     collapsed = !!value;
-    try { storage?.setItem(COLLAPSED_KEY, String(collapsed)); } catch {}
+    store(COLLAPSED_KEY, collapsed);
     if (!stack) return;
     place();
     scrollToNewest();
+  }
+
+  function setOldest(value) {
+    oldest = !!value;
+    store(OLDEST_KEY, oldest);
+    if (stack) place();
+  }
+
+  // The +N count straddles the shown card's edge away from the screen edge.
+  function arranged() {
+    return position === 'top-right' ? [head, list, countButton] : [countButton, list, head];
   }
 
   function scheduleLayout() {
@@ -303,7 +329,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     stack.setAttribute('data-position', position);
     const ordered = position === 'top-right' ? [...live].reverse() : live;
     list.replaceChildren(...ordered.map((t) => t.el));
-    stack.replaceChildren(...(position === 'top-right' ? [head, list] : [list, head]));
+    stack.replaceChildren(...arranged());
     place();
     scrollToNewest();
   }
@@ -314,6 +340,18 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     b.className = className;
     b.textContent = label;
     b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function label(b, text) {
+    b.title = text;
+    b.setAttribute('aria-label', text);
+  }
+
+  function iconButton(className, icon, text, onClick) {
+    const b = button(`toast-head-button ${className}`, '', onClick);
+    b.innerHTML = icon;
+    label(b, text);
     return b;
   }
 
@@ -359,7 +397,8 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     expander.hidden = !details;
     row.append(expander);
     el.append(row);
-    const close = button('toast-close', '×', () => dismiss(t));
+    const close = button('toast-close', '', () => dismiss(t));
+    close.innerHTML = X_ICON;
     close.setAttribute('aria-label', 'Dismiss');
     el.append(close);
     t.closeButton = close;
@@ -488,7 +527,7 @@ export function createToasts({ document, position = 'top-right', setTimeout: lat
     const t = live.find((x) => !!x.persistent === persistent && x.id === id);
     if (t) dismiss(t);
   };
-  return { show, showPersistent, setPosition, setSnoozeHandlers, releaseHeld, setCollapsed, collapsed: () => collapsed, dismiss: dismissId, dismissPersistent: (id) => dismissId(id, true), count: () => live.length, clear };
+  return { show, showPersistent, setPosition, setSnoozeHandlers, releaseHeld, setCollapsed, collapsed: () => collapsed, setOldest, oldest: () => oldest, dismiss: dismissId, dismissPersistent: (id) => dismissId(id, true), count: () => live.length, clear };
 }
 
 const shared = new WeakMap();
