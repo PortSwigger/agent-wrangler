@@ -61,6 +61,7 @@ import { createSessionApi, carriesSessionCredential } from './session-api/index.
 import { createClientAdmin } from './session-api/client-admin.js';
 import { isAllowedOrigin, isAllowedHost } from './origin-check.js';
 import { createBoardServer } from './http-handler.js';
+import { createChromeAppRestore } from './chrome-app-restore.js';
 import { createBoardDecks } from './board-decks.js';
 import { createDeckServer, refuseSessionCredentialUpgrade } from './deck/http.js';
 import { resolveMarkdownPath } from './file-preview.js';
@@ -1374,6 +1375,7 @@ const boardServer = createBoardServer({
   extensionThemes: () => themeSources(ext.themeDirs),
   wasmWorker: () => enabledHolds(ext, BOARD_WASM_WORKER),
   decks: boardDecks,
+  onStandalone: createChromeAppRestore(),
 });
 
 // --- WebSocket: control channel (graph + actions) and pty channel ---

@@ -346,7 +346,12 @@ export function extensionDecks(decks, wantOf = () => null) {
 // The board server's deck list: read once, then followed on its event stream
 // so a change made in any browser shows in every other. `change(op)` resolves
 // with the new list or rejects with the server's reason.
-export function createDeckList({ fetchImpl = (...a) => fetch(...a), EventSourceImpl = globalThis.EventSource, onList = () => {} } = {}) {
+export function createDeckList({
+  fetchImpl = (...a) => fetch(...a),
+  EventSourceImpl = globalThis.EventSource,
+  standalone = globalThis.matchMedia?.('(display-mode: standalone)').matches,
+  onList = () => {},
+} = {}) {
   let rev = 0;
   let source = null;
   const take = (snap) => {
@@ -358,7 +363,8 @@ export function createDeckList({ fetchImpl = (...a) => fetch(...a), EventSourceI
     start() {
       fetchImpl('/api/decks', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then(take, () => {});
       if (!EventSourceImpl) return;
-      source = new EventSourceImpl('/api/decks/stream');
+      // The board server uses this connection's lifetime to follow installed app windows.
+      source = standalone ? new EventSourceImpl('/api/decks/stream?standalone=1') : new EventSourceImpl('/api/decks/stream');
       source.onmessage = (ev) => { try { take(JSON.parse(ev.data)); } catch {} };
     },
     async change(op) {
