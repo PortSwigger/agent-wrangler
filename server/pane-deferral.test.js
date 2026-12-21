@@ -266,6 +266,36 @@ test('drain delivers everything queued as ONE paste, in order, once the composer
   assert.deepEqual(pd.pending('c1'), []);
 });
 
+test('onSent fires once a deferred line is pasted by a drain, including a deduplicated repeat', async () => {
+  let body = 'typing';
+  const d = deps({ pane: () => composer(body) });
+  const pd = createPaneDeferral(d);
+  const calls = [];
+  await pd.deliverOrDefer({ id: 'c1', text: 'PR #1 failing', onSent: () => calls.push('a') });
+  await pd.deliverOrDefer({ id: 'c1', text: 'PR #1 failing', onSent: () => calls.push('b') });
+
+  await pd.drain();
+  assert.deepEqual(calls, []);
+  body = '';
+  await pd.drain();
+  assert.deepEqual(calls, ['a', 'b']);
+});
+
+test('onSent is not called for an immediate paste or a failed drain', async () => {
+  let fail = true;
+  const d = deps();
+  const pd = createPaneDeferral({ ...d, sendText: async (name, text) => { if (fail) throw new Error('gone'); d.sent.push(text); } });
+  const calls = [];
+  assert.equal(await pd.deliverOrDefer({ id: 'c1', text: 'PR #1 failing', onSent: () => calls.push('x') }), 'deferred');
+  await pd.drain();
+  assert.deepEqual(calls, []);
+  fail = false;
+  await pd.drain();
+  assert.deepEqual(calls, ['x']);
+  assert.equal(await pd.deliverOrDefer({ id: 'c1', text: 'PR #2', onSent: () => calls.push('y') }), 'sent');
+  assert.deepEqual(calls, ['x']);
+});
+
 test('drain with an empty queue costs nothing — no pane is captured', async () => {
   const d = deps();
   const pd = createPaneDeferral(d);
@@ -546,7 +576,8 @@ test('concurrent direct notifications cannot paste into the same composer', asyn
   const pd = createPaneDeferral(d);
   const first = pd.deliverOrDefer({ id: 'c1', text: 'first' });
   await new Promise((resolve) => setImmediate(resolve));
-  const second = pd.deliverOrDefer({ id: 'c1', text: 'second' });
+  let secondSent = false;
+  const second = pd.deliverOrDefer({ id: 'c1', text: 'second', onSent: () => { secondSent = true; } });
   await new Promise((resolve) => setImmediate(resolve));
   const observed = [...d.sent];
   release();
@@ -555,4 +586,5 @@ test('concurrent direct notifications cannot paste into the same composer', asyn
   assert.deepEqual(observed, ['first']);
   await pd.drain();
   assert.deepEqual(d.sent, ['first', 'second']);
+  assert.equal(secondSent, true);
 });

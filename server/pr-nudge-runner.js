@@ -49,12 +49,12 @@ const wakeFailure = (err) => {
 };
 
 async function attemptPrNudge(ev, entry, deps) {
-  const { message, tmuxFor, socketFor, sessionManager, paneDeferral } = deps;
+  const { message, tmuxFor, socketFor, sessionManager, paneDeferral, onSent } = deps;
   const id = ev.ownerId;
 
   const target = tmuxFor(id);
   if (target) {
-    const sent = await paneDeferral.deliverOrDefer({ id, text: message, tmux: target, socket: socketFor(id) });
+    const sent = await paneDeferral.deliverOrDefer({ id, text: message, tmux: target, socket: socketFor(id), onSent });
     return sent === 'deferred' ? 'held' : 'live';
   }
 
@@ -116,7 +116,7 @@ async function attemptPrNudge(ev, entry, deps) {
     // control-handlers layer, which this leaf runner must not import — so this
     // mirrors the joined path's exact timing and shares its paste-timing residual.
     if (!tmux) throw wakeFailure(new Error('resume produced no live pane to deliver the PR nudge'));
-    const sent = await paneDeferral.deliverOrDefer({ id, text: message, tmux, socket }).catch((err) => { throw wakeFailure(err); });
+    const sent = await paneDeferral.deliverOrDefer({ id, text: message, tmux, socket, onSent }).catch((err) => { throw wakeFailure(err); });
     if (sent === 'deferred') return 'dormant-held';
   }
   return 'dormant';

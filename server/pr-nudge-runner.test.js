@@ -206,8 +206,11 @@ test('a live session whose composer holds a draft has its nudge held, not pasted
     sendText: async (name, text, socket) => { sent.push({ name, text, socket }); },
   });
   d.paneDeferral = pd;
+  let lateSent = false;
+  d.onSent = () => { lateSent = true; };
 
   assert.equal(await deliverPrNudge({ ownerId: 'c1' }, { sessionId: 'c1' }, d), 'held');
+  assert.equal(lateSent, false);
   assert.deepEqual(sent, [], 'nothing pasted on top of the draft');
   assert.deepEqual(d.sent, [], 'and not smuggled past the gate by a direct paste either');
   assert.deepEqual(pd.pending('c1'), ['nudge'], 'held for the next drain');
@@ -259,8 +262,11 @@ test('dormant Codex owner whose pasted nudge is held reports dormant-held', asyn
   const dir = realDir();
   const entry = { cwd: dir, agent: 'codex', socket: '/s/cx' };
   const d = deps({ message: 'PR #7 failing', entries: { CARD1: entry }, resumeTmux: 'cx_woken' });
-  d.paneDeferral = { deliverOrDefer: async () => 'deferred' };
+  let passed;
+  d.onSent = () => {};
+  d.paneDeferral = { deliverOrDefer: async (opts) => { passed = opts.onSent; return 'deferred'; } };
   assert.equal(await deliverPrNudge(EV, entry, d), 'dormant-held');
+  assert.equal(passed, d.onSent);
 });
 
 const busyRefusal = () => Object.assign(new Error('Hive is still catching up'), { retryable: true });
