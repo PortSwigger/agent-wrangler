@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { launchAddDirArgs, launchCodexConfigArgs, launchEnvGuard, launchEnvPrefix } from '../launch-context.js';
+import { parse as parseToml } from 'smol-toml';
+import { launchAddDirsOf, launchCodexConfigArgs, launchEnvGuard, launchEnvPrefix } from '../launch-context.js';
+import { codexHome } from '../codex-trust.js';
 import { codexSkillCatalog, mandatorySkillPrompt } from '../agent-skills.js';
 import { shellQuote } from './claude.js';
 import { analyzeCodex, listResumableCodex, activityInRangeCodex, codexContextWindow, codexSubagentDetail, findRollout } from './codex-rollout.js';
@@ -44,6 +46,31 @@ function envPrefix(sessionId, spawnedBy, launchContext) {
   return env;
 }
 
+// A writable_roots override replaces the user's array. Keep their absolute
+// paths alongside Wrangler's grants without modifying the config on disk.
+function configuredWritableRoots(home) {
+  try {
+    const config = parseToml(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'));
+    const roots = config.sandbox_workspace_write?.writable_roots;
+    return Array.isArray(roots) ? roots.filter((d) => typeof d === 'string' && path.isAbsolute(d)) : [];
+  } catch {
+    return []; // Missing config or a parse error that Codex itself will report.
+  }
+}
+
+// Codex 0.178+ rejects --add-dir before resuming (openai/codex#69148).
+// Supply the complete list once for workspace-write, including --approve-for-me.
+// With no extra folders, leave the saved workspace alone.
+function directoryArgs({ resume, remote, codexPolicy, launchContext, addDirs }) {
+  if (!codexPolicyAllowsAddDirs(codexPolicy)) return [];
+  const dirs = [...launchAddDirsOf(launchContext), ...addDirs];
+  if (!resume) return dirs.flatMap((dir) => ['--add-dir', dir]);
+  if (!dirs.length || codexPolicy?.bypass || codexPolicy?.sandbox === 'danger-full-access') return [];
+  const configured = remote ? [] : configuredWritableRoots(launchContext?.env?.CODEX_HOME || codexHome());
+  const roots = [...new Set([...configured, ...dirs])];
+  return ['-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`];
+}
+
 // Flags shared by launch/resume/fork: autonomy, network, the extensions' config overrides and directory grants, and
 // the additive developer-instructions channel. Autonomy (sandbox, approval, the
 // network grant, --approve-for-me or bypass) comes from an extension's
@@ -60,7 +87,7 @@ function envPrefix(sessionId, spawnedBy, launchContext) {
 // an entry already persisted in `~/.codex/config.toml` at process start
 // suppresses it. See `ensureCodexTrust` (codex-trust.js), which the caller runs
 // before this launch command is ever spawned.
-function commonFlags({ toolRefreshNote, sessionId, cwd, addDirs = [], worktree = null, launchContext, disabledSkills, codexPolicy }) {
+function commonFlags({ toolRefreshNote, sessionId, resume, remote, addDirs = [], worktree = null, launchContext, disabledSkills, codexPolicy }) {
   // memory/links are wrangler-meta skills now; Codex gets a read-only catalog of
   // them in developer_instructions and reads a SKILL.md on demand (workspace-write
   // allows reads outside cwd). A mandatory skill's nudge (task-memory) still rides
@@ -78,12 +105,7 @@ function commonFlags({ toolRefreshNote, sessionId, cwd, addDirs = [], worktree =
   const hooks = [...policyHooks, { event: 'PostToolUse', matcher: PR_FOOTER_MATCHER, command: `${shellQuote(process.execPath)} ${shellQuote(PR_FOOTER_HOOK_PATH)}` }];
   if (launchContext?.statusEvents) hooks.push(...codexStatusHooks());
   for (const o of codexHookOverrides(hooks)) args.push('-c', o);
-  // A read-only sandbox refuses any --add-dir and the launch dies (see
-  // codexPolicyAllowsAddDirs); it reads every folder anyway.
-  if (codexPolicyAllowsAddDirs(codexPolicy)) {
-    args.push(...launchAddDirArgs(launchContext));
-    for (const d of addDirs) args.push('--add-dir', d);
-  }
+  args.push(...directoryArgs({ resume, remote, codexPolicy, launchContext, addDirs }));
   args.push(...codexMcpConfigArgs());
   return args;
 }
@@ -264,11 +286,11 @@ export const codex = {
     return inner;
   },
 
-  buildResume({ toolRefreshNote, sessionId, resumeId, effort, autoCompactTokens, addDirs = [], spawnedBy, launchContext, disabledSkills, codexPolicy }) {
+  buildResume({ toolRefreshNote, sessionId, resumeId, remote, effort, autoCompactTokens, addDirs = [], spawnedBy, launchContext, disabledSkills, codexPolicy }) {
     const args = ['resume', resumeId];
     if (effort) args.push('-c', `model_reasoning_effort=${effort}`);
     if (autoCompactTokens) args.push('-c', `model_auto_compact_token_limit=${autoCompactTokens}`);
-    args.push(...commonFlags({ toolRefreshNote, sessionId, addDirs, launchContext, disabledSkills, codexPolicy }));
+    args.push(...commonFlags({ resume: true, remote, toolRefreshNote, sessionId, addDirs, launchContext, disabledSkills, codexPolicy }));
     return `${envPrefix(sessionId, spawnedBy, launchContext)}codex ${args.map(shellQuote).join(' ')}`;
   },
 

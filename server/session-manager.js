@@ -1595,6 +1595,7 @@ export class SessionManager {
       && prev.launchedToolFingerprint !== toolFingerprint ? TOOL_REFRESH_NOTE : '';
     const inner = adapter[freshAfterUpdate ? 'buildLaunch' : 'buildResume']({
       toolRefreshNote,
+      remote,
       sessionId, liveSessionId: freshAfterUpdate ? prev?.liveSessionId : undefined, resumeId: plan.resumeId, cwd: dir, model: prev?.model || undefined, effort: prev?.effort || undefined, permissionMode: prev?.permissionMode, autoCompactTokens: prev?.autoCompactTokens,
       worktree: prev?.worktree || null,
       addDirs,
