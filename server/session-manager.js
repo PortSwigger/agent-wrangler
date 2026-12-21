@@ -19,7 +19,7 @@ import { DATA_DIR } from './data-dir.js';
 import { MEMORY_DIR } from './extensions/builtin/task-memory/memory-store.js';
 import { paneCommand } from './launch-script.js';
 import { PaneSizeMemory } from './pane-size.js';
-import { tmuxSocketArgs, socketsToScan, socketForEntry } from './tmux-socket.js';
+import { configureInstanceSocket, tmuxSocketArgs, socketsToScan, socketForEntry } from './tmux-socket.js';
 import { resolveInstanceSocket, trustCodexLaunchCwd, trustClaudeLaunchCwd, codexPolicyDefaults } from './config-store.js';
 import { TOOL_REFRESH_NOTE } from './extensions/tool-fingerprint.js';
 import { cleanCodexPolicy, codexApprovalPolicyError } from './extensions/codex-policy.js';
@@ -1903,6 +1903,18 @@ export class SessionManager {
     // This install's own tmux socket (generated + persisted on first run). New
     // sessions launch here; legacy default-socket sessions drain over time.
     this.socket = resolveInstanceSocket();
+    await configureInstanceSocket(this.socket, DATA_DIR, async () => {
+      try {
+        const { stdout } = await this._tmux(this.socket, ['display-message', '-p', '#{socket_path}']);
+        if (!stdout.trim()) throw new Error('tmux did not report its socket path');
+        return stdout.trimEnd();
+      } catch (err) {
+        // Only a missing server is a clean first start. A failed probe must
+        // never divert a running board to an empty socket.
+        if (/no server running on |No such file or directory/.test(err.stderr)) return null;
+        throw err;
+      }
+    });
     try {
       await this._tmux(this.socket, ['set-option', '-g', 'window-size', 'latest']);
     } catch {
@@ -2033,9 +2045,7 @@ export class SessionManager {
     return new Set([...this.map.values()].map((e) => e.liveSessionId).filter(Boolean));
   }
 
-  // Run tmux on a specific socket (`-L <socket>`, or the default socket when the
-  // name is empty). The socket is per-session: this install's generated socket for
-  // its own sessions, '' for legacy default-socket ones.
+  // Empty names still use the default socket for legacy sessions.
   _tmux(socket, args, opts) {
     return exec(this.tmuxBin, [...tmuxSocketArgs(socket), ...args], opts);
   }

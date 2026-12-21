@@ -19,9 +19,7 @@ export function setTmuxBin(bin) {
   TMUX = bin || 'tmux';
 }
 
-// Run tmux on a specific socket (`-L <socket>`, or the default socket when the
-// name is empty/absent). The socket is per-session: an install's generated socket
-// for its own sessions, '' for legacy default-socket ones.
+// Empty names still use the default socket for legacy sessions.
 function tmux(socket, args, opts) {
   return exec(TMUX, [...tmuxSocketArgs(socket), ...args], opts);
 }
