@@ -1,28 +1,11 @@
 {
  "models": [
   {
-   "slug": "gpt-6.2-sol",
-   "displayName": "GPT-6.2-Sol",
-   "description": "Fast, go-to model for coding and everyday work.",
-   "visibility": "list",
-   "priority": 1,
-   "efforts": [
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultra"
-   ],
-   "defaultEffort": "medium",
-   "contextWindow": 500000
-  },
-  {
    "slug": "gpt-6.3-astra",
    "displayName": "GPT-6.3-Astra",
    "description": "Our most capable and intuitive model.",
    "visibility": "list",
-   "priority": 2,
+   "priority": 1,
    "efforts": [
     "low",
     "medium",
@@ -34,6 +17,23 @@
    ],
    "defaultEffort": "low",
    "contextWindow": 272000
+  },
+  {
+   "slug": "gpt-6.2-sol",
+   "displayName": "GPT-6.2-Sol",
+   "description": "Fast, go-to model for coding and everyday work.",
+   "visibility": "list",
+   "priority": 2,
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra"
+   ],
+   "defaultEffort": "low",
+   "contextWindow": 500000
   },
   {
    "slug": "gpt-6.2-astra",
@@ -70,27 +70,11 @@
    "contextWindow": 500000
   },
   {
-   "slug": "gpt-reserve",
-   "displayName": "GPT-Reserve",
-   "description": "Fast and affordable agentic coding model.",
-   "visibility": "hide",
-   "priority": 5,
-   "efforts": [
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ],
-   "defaultEffort": "medium",
-   "contextWindow": 272000
-  },
-  {
    "slug": "gpt-6.1-sol",
    "displayName": "GPT-6.1-Sol",
    "description": "Previous generation model for coding and everyday work.",
    "visibility": "list",
-   "priority": 6,
+   "priority": 5,
    "efforts": [
     "low",
     "medium",
@@ -99,7 +83,7 @@
     "max",
     "ultra"
    ],
-   "defaultEffort": "medium",
+   "defaultEffort": "low",
    "contextWindow": 500000
   },
   {
@@ -107,7 +91,7 @@
    "displayName": "GPT-6-Astra",
    "description": "Previous generation model for complex coding and professional work.",
    "visibility": "list",
-   "priority": 7,
+   "priority": 6,
    "efforts": [
     "low",
     "medium",
@@ -124,7 +108,7 @@
    "displayName": "GPT-6-Sol",
    "description": "Legacy model for coding and everyday work.",
    "visibility": "list",
-   "priority": 8,
+   "priority": 7,
    "efforts": [
     "low",
     "medium",
@@ -141,7 +125,7 @@
    "displayName": "GPT-6-Luna",
    "description": "Fast and affordable model for easier tasks.",
    "visibility": "list",
-   "priority": 9,
+   "priority": 8,
    "efforts": [
     "low",
     "medium",
@@ -157,7 +141,7 @@
    "displayName": "GPT-5.6-Sol",
    "description": "Legacy model for coding and everyday work.",
    "visibility": "list",
-   "priority": 10,
+   "priority": 9,
    "efforts": [
     "low",
     "medium",
@@ -166,7 +150,7 @@
     "max",
     "ultra"
    ],
-   "defaultEffort": "medium",
+   "defaultEffort": "low",
    "contextWindow": 272000
   },
   {
@@ -174,7 +158,7 @@
    "displayName": "GPT-5.6-Terra",
    "description": "Legacy balanced model for agentic coding.",
    "visibility": "list",
-   "priority": 11,
+   "priority": 10,
    "efforts": [
     "low",
     "medium",
@@ -191,7 +175,7 @@
    "displayName": "GPT-5.6-Luna",
    "description": "Legacy fast model for simpler tasks.",
    "visibility": "list",
-   "priority": 12,
+   "priority": 11,
    "efforts": [
     "low",
     "medium",
@@ -203,11 +187,60 @@
    "contextWindow": 272000
   },
   {
+   "slug": "gpt-daybreak-blue-latest",
+   "displayName": "Daybreak Blue",
+   "description": "Latest frontier agentic coding model for broad defensive cybersecurity work.",
+   "visibility": "hide",
+   "priority": 12,
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra"
+   ],
+   "defaultEffort": "low",
+   "contextWindow": 272000
+  },
+  {
+   "slug": "gpt-daybreak-red-latest",
+   "displayName": "Daybreak Red",
+   "description": "Cyber-permissive variant of our latest frontier agentic coding model for advanced, authorized cybersecurity research.",
+   "visibility": "hide",
+   "priority": 13,
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra"
+   ],
+   "defaultEffort": "medium",
+   "contextWindow": 372000
+  },
+  {
+   "slug": "gpt-5.5",
+   "displayName": "GPT-5.5",
+   "description": "Legacy coding model.",
+   "visibility": "list",
+   "priority": 14,
+   "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "defaultEffort": "medium",
+   "contextWindow": 272000
+  },
+  {
    "slug": "codex-auto-review",
    "displayName": "Codex Auto Review",
    "description": "Automatic approval review model for Codex.",
    "visibility": "hide",
-   "priority": 13,
+   "priority": 43,
    "efforts": [
     "low",
     "medium",
