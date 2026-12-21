@@ -512,16 +512,19 @@ test('without a held gate a resume starts synchronously, as before', () => {
   assert.equal(started, true);
 });
 
-test('a held gate opens on its timeout when the API never comes up', async () => {
-  const sm = new SessionManager();
-  let warned = 0;
-  sm.holdLaunchesUntil(new Promise(() => {}), { timeoutMs: 20, onTimeout: () => { warned += 1; } });
-  let started = false;
-  sm._doResume = async () => { started = true; };
-  await sm.resume('s1', os.tmpdir());
-  assert.equal(started, true);
-  assert.equal(warned, 1);
-  assert.equal(sm._launchGate, null);
+test('a held gate whose ready rejects refuses the held launches instead of running them', async () => {
+  const sm = smForDispatch();
+  const launched = [];
+  sm._newSession = async () => { launched.push('dispatch'); };
+  sm._doResume = async () => { launched.push('resume'); };
+  let fail;
+  sm.holdLaunchesUntil(new Promise((_, reject) => { fail = reject; }));
+  const resume = sm.resume('s1', os.tmpdir());
+  const dispatch = sm.dispatch({ cwd: os.tmpdir(), intent: 'x' });
+  fail(new Error('session API never listened'));
+  await assert.rejects(resume, /never listened/);
+  await assert.rejects(dispatch, /never listened/);
+  assert.deepEqual(launched, []);
 });
 
 test('resumeEntry drops archivedAt, snooze, suspendedAt, and suspendPending — resume returns to the board live and un-suspended', () => {

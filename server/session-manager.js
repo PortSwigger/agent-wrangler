@@ -1455,20 +1455,13 @@ export class SessionManager {
   // A launch bakes the session API's port into the agent's MCP config, so until
   // that API is listening (server/index.js) every dispatch, fork and resume
   // waits here; one launched sooner would fail to connect and stay failed. The
-  // wait sits outside runWork, so a restart drain is not held by it. `timeoutMs`
-  // bounds the hold: should the API never come up, launches go ahead as they
-  // would without it rather than wait forever.
-  holdLaunchesUntil(ready, { timeoutMs = 0, onTimeout = () => {} } = {}) {
-    let timer = null;
-    const timedOut = timeoutMs > 0 && new Promise((resolve) => {
-      timer = setTimeout(() => { onTimeout(); resolve(); }, timeoutMs);
-      timer.unref?.();
+  // wait sits outside runWork, so a restart drain is not held by it. A `ready`
+  // that rejects refuses the held launches rather than letting them run early.
+  holdLaunchesUntil(ready) {
+    const gate = Promise.resolve(ready).then(() => {
+      if (this._launchGate === gate) this._launchGate = null;
     });
-    const gate = Promise.race([Promise.resolve(ready).catch(() => {}), ...(timedOut ? [timedOut] : [])])
-      .then(() => {
-        clearTimeout(timer);
-        if (this._launchGate === gate) this._launchGate = null;
-      });
+    gate.catch(() => {});
     this._launchGate = gate;
     return gate;
   }

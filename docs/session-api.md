@@ -278,14 +278,17 @@ token's card, under the per-tool rules there, and never as the board's user.
 ## Starting it
 
 `server/index.js` builds the session API once (`createSessionApi`) and calls `start({ port, host,
-fixed })` before the deck and board bind, and logs `session API at http://<host>:<port>`. Every
-dispatch, fork and resume waits until that listener is up (`SessionManager.holdLaunchesUntil`),
-including one an extension asks for while it is activated at boot, so each launch names the port
-the API actually got and finds it answering. A Claude session whose MCP server is unreachable at
-launch marks it failed and does not retry, so a launch made earlier would keep a failed Wrangler
-MCP until reconnected with `/mcp`. If the API is not up within 60 seconds the held launches go
-ahead anyway. A deck started with `--deck-only` runs the same startup with no board, so it serves
-its session API too. Another startup needs only the same two calls plus the handlers.
+fixed })` as soon as the session manager has loaded, before the boot `adopt` launch-context hooks,
+the first board build and the deck and board listeners. It logs `session API at
+http://<host>:<port>`. Every dispatch, fork and resume waits until that listener is up
+(`SessionManager.holdLaunchesUntil`), including one an extension asks for while it is activated at
+boot or from an `adopt` hook, so each launch names the port the API actually got and finds it
+answering. Nothing awaited before `start()` can wait on a launch, and a failed bind ends the
+process, so a held launch never goes ahead without the API. A Claude session whose MCP server is
+unreachable at launch marks it failed and does not retry, which is why a launch must not run
+earlier. Requests reaching the API before the first board build wait for it, so tools never read
+an unbuilt board. A deck started with `--deck-only` runs the same startup with no board, so it
+serves its session API too. Another startup needs only the same two calls plus the handlers.
 
 ## Requests during restart draining
 
