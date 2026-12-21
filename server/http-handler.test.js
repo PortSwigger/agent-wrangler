@@ -243,7 +243,11 @@ test('the deck list is read, changed from a board page, and streamed to every pa
   let decksBoard = null;
   const store = createBoardDecks({ file: path.join(tmp, 'board-decks.json'), onChange: (snap) => decksBoard.announceDecks(snap) });
   let port = 0;
-  decksBoard = createBoardServer({ boardPort: () => port, deckPort: () => deck.address().port, decks: store });
+  const standalone = [];
+  decksBoard = createBoardServer({
+    boardPort: () => port, deckPort: () => deck.address().port, decks: store,
+    onStandalone: (req, port) => standalone.push([req.url, port]),
+  });
   await new Promise((resolve) => decksBoard.listen(0, '127.0.0.1', resolve));
   port = decksBoard.address().port;
   t.after(() => decksBoard.close());
@@ -255,7 +259,7 @@ test('the deck list is read, changed from a board page, and streamed to every pa
   const streams = [new AbortController(), new AbortController()];
   const frames = streams.map(() => []);
   await Promise.all(streams.map(async (c, i) => {
-    const res = await fetch(`${at}/api/decks/stream`, { signal: c.signal });
+    const res = await fetch(`${at}/api/decks/stream${i ? '?standalone=1' : ''}`, { signal: c.signal });
     assert.equal(res.headers.get('content-type'), 'text/event-stream');
     const reader = res.body.getReader();
     (async () => {
@@ -264,6 +268,7 @@ test('the deck list is read, changed from a board page, and streamed to every pa
     })();
   }));
   t.after(() => streams.forEach((c) => c.abort()));
+  assert.deepEqual(standalone, [['/api/decks/stream?standalone=1', port]]);
 
   assert.equal((await post({ op: 'add', url: 'http://127.0.0.1:7890' }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await fetch(`${at}/api/decks`, { method: 'POST', headers: { Origin: at, 'Content-Type': 'text/plain' }, body: '{"op":"add","url":"http://127.0.0.1:7890"}' })).status, 403);

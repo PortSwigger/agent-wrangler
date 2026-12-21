@@ -127,6 +127,14 @@ npm start          # serves http://localhost:7878
 need to remember `npm install`. That's the fastest way to try it out, but for everyday use we'd
 recommend running it as a background service instead (below) so it survives restarts and reboots.
 
+**Standalone Chrome window on macOS.** Install the local board as a web app in Chrome
+and leave the board server running. If Chrome restarts for an update while the app is
+open and misses the window during session restore, Agent Wrangler tries to reopen the
+installed app in the background after about 15 seconds. This requires Chrome to have
+restarted on a different build by then. Closing the window normally leaves it closed.
+Set `AW_RESTORE_CHROME_APP=0` to disable this fallback. The startup setting
+`AW_NO_OPEN` is independent.
+
 `npm start` runs `bin/agent-wrangler`, which you can also run directly (or put on your PATH with
 `npm link`). It takes flags for the common settings; `agent-wrangler --help` lists them:
 
