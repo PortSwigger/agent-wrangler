@@ -123,7 +123,7 @@ function deckListPost(req, res, decks, boardPort) {
   });
 }
 
-export function createBoardServer({ boardPort, deckPort, extensionAssets = () => null, extensionThemes = () => [], wasmWorker = () => false, decks = null }) {
+export function createBoardServer({ boardPort, deckPort, extensionAssets = () => null, extensionThemes = () => [], wasmWorker = () => false, decks = null, onStandalone = null }) {
   const deckStreams = new Set();
   const announceDecks = (snapshot) => {
     const frame = `data: ${JSON.stringify(snapshot)}\n\n`;
@@ -169,6 +169,7 @@ export function createBoardServer({ boardPort, deckPort, extensionAssets = () =>
       res.write(`data: ${JSON.stringify(decks.list())}\n\n`);
       deckStreams.add(res);
       req.on('close', () => deckStreams.delete(res));
+      if (req.url === '/api/decks/stream?standalone=1') onStandalone?.(req, boardPort());
       return;
     }
     if (urlPath === '/api/styles') {

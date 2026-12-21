@@ -139,7 +139,7 @@ test('the real loader: a DISABLED extension has no launchContext hook registered
 
 // ── the matrix: every reason × every launch builder ──────────────────────────
 // AW_TASK_MEMORY (as an ENV ASSIGNMENT — the skill prose names it bare) and
-// --add-dir are present iff the extension is enabled; Codex gets the resolved
+// the directory grant are present iff the extension is enabled; Codex gets the resolved
 // real path and Claude (and the devcontainer, which is Claude) the stable
 // symlink. A launch site that bypassed the shared helper would silently drop
 // memory, which is what this pins.
@@ -166,13 +166,14 @@ for (const reason of LAUNCH_REASONS.filter((r) => r !== 'headless')) {
     const isCodex = name.startsWith('codex');
     const agent = isCodex ? 'codex' : 'claude';
 
-    test(`matrix [${reason}] ${name}: AW_TASK_MEMORY and --add-dir present when task-memory is enabled`, async () => {
+    test(`matrix [${reason}] ${name}: AW_TASK_MEMORY and directory grant present when task-memory is enabled`, async () => {
       const lc = await collectLaunchContext({ sid: 'MX', task: { id: 'TM' }, agent, reason }, { ext: enabledExt, hostApiFor, onError: () => {} });
       const cmd = await build(lc);
       const real = fs.realpathSync(store.taskDir('TM'));
       if (isCodex) {
         assert.ok(cmd.includes(`AW_TASK_MEMORY='${real}/memory.md'`), 'codex gets the resolved real path');
-        assert.ok(cmd.includes(`'--add-dir' '${real}'`));
+        if (name === 'codex buildResume') assert.ok(cmd.includes(`sandbox_workspace_write.writable_roots=["${real}"]`));
+        else assert.ok(cmd.includes(`'--add-dir' '${real}'`));
         assert.ok(!cmd.includes('by-session'), 'never the symlink');
       } else if (name.startsWith('devcontainer')) {
         // Substituted to its container destination, and copied in. The inner command
@@ -192,7 +193,7 @@ for (const reason of LAUNCH_REASONS.filter((r) => r !== 'headless')) {
       const lc = await collectLaunchContext({ sid: 'MX', task: { id: 'TM' }, agent, reason }, { ext: disabledExt, hostApiFor, onError: () => {} });
       const cmd = await build(lc);
       assert.doesNotMatch(cmd, /AW_TASK_MEMORY=/);
-      assert.doesNotMatch(cmd, /--add-dir/);
+      assert.doesNotMatch(cmd, /--add-dir|writable_roots/);
       assert.doesNotMatch(cmd, /by-session|launch-dirs/);
     });
   }

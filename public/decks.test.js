@@ -172,10 +172,10 @@ test('the deck list follows the board server, so every browser shows the same li
   const seenA = [];
   const seenB = [];
   const a = createDeckList({ fetchImpl, EventSourceImpl: FakeEventSource, onList: (l) => seenA.push(l) });
-  const b = createDeckList({ fetchImpl, EventSourceImpl: FakeEventSource, onList: (l) => seenB.push(l) });
+  const b = createDeckList({ fetchImpl, EventSourceImpl: FakeEventSource, standalone: true, onList: (l) => seenB.push(l) });
   a.start(); b.start();
   await flush();
-  assert.deepEqual(sources.map((s) => s.url), ['/api/decks/stream', '/api/decks/stream']);
+  assert.deepEqual(sources.map((s) => s.url), ['/api/decks/stream', '/api/decks/stream?standalone=1']);
   await a.change({ op: 'add', url: 'http://127.0.0.1:7001' });
   assert.deepEqual(posts, [{ op: 'add', url: 'http://127.0.0.1:7001' }]);
   assert.deepEqual(seenA.at(-1), seenB.at(-1));

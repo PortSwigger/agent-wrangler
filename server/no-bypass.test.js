@@ -13,7 +13,7 @@ import { REPO_ROOT, browserTestSkipReason, findChrome, waitFor, startInstance, o
 // server/. Board code is public/, each builtin extension's board half, and the
 // per-deck fixture's board half (server/multi-deck-extensions.test.js).
 const DECK_ROUTE = /^`\$\{(?:deckOrigin\(\)|origin\(\)|originForDeck\([\w.]+\))\.(http|ws)\}\/(deck|ws|pty)[?`]/;
-const BOARD_ROUTES = new Set(["'/api/styles'", "'/api/decks'", "'/api/decks/stream'"]);
+const BOARD_ROUTES = new Set(["'/api/styles'", "'/api/decks'", "'/api/decks/stream'", "'/api/decks/stream?standalone=1'"]);
 // Calls outside the deck API: a pasted image and the configured provisioning gateway.
 const NOT_DECK = {
   [join('public', 'clipboard-images.js')]: ['source.url'],

@@ -127,6 +127,14 @@ npm start          # serves http://localhost:7878
 need to remember `npm install`. That's the fastest way to try it out, but for everyday use we'd
 recommend running it as a background service instead (below) so it survives restarts and reboots.
 
+**Standalone Chrome window on macOS.** Install the local board as a web app in Chrome
+and leave the board server running. If Chrome restarts for an update while the app is
+open and misses the window during session restore, Agent Wrangler tries to reopen the
+installed app in the background after about 15 seconds. This requires Chrome to have
+restarted on a different build by then. Closing the window normally leaves it closed.
+Set `AW_RESTORE_CHROME_APP=0` to disable this fallback. The startup setting
+`AW_NO_OPEN` is independent.
+
 `npm start` runs `bin/agent-wrangler`, which you can also run directly (or put on your PATH with
 `npm link`). It takes flags for the common settings; `agent-wrangler --help` lists them:
 
@@ -326,9 +334,15 @@ already do via Finder — TCC is a consent gate on top of normal Unix permission
 boundary — but it does remove that consent step for any command run inside an Agent Wrangler session, including
 autonomous/unattended agent runs. Grant it deliberately, not as a reflex.
 
-The grant only applies to *new* processes, so the tmux server needs restarting (`tmux -L <socket>
-kill-server`, or just kill the process) — this kills every live session on that socket; mapping entries
-survive and each card just needs a manual Resume.
+The grant only applies to *new* processes, so the tmux server needs restarting.
+**This stops every live session on that socket.** Save your work first. Cards survive
+and you can resume them individually.
+
+Find `tmuxSocket` in `~/.agent-wrangler/config.json`. Agent Wrangler keeps the socket in
+the data directory so temporary file cleanup can't disconnect running sessions. For a
+socket named `aw-12345678`, run `tmux -S ~/.agent-wrangler/tmux/aw-12345678 kill-server`.
+Substitute your own data directory and socket name. If the socket file is absent, older
+installs and custom named sockets use `tmux -L aw-12345678 kill-server`.
 
 **A browser an agent opens (Playwright, say) sits behind other windows, has no Dock icon and won't
 take typing (macOS only).** Your keystrokes land in whichever app was in front instead. This happens
@@ -360,8 +374,8 @@ written; for that last one it logs a warning in `wrangler.err` instead.
 launchd applies the change from your next login, and sessions keep their old priority until their
 tmux server restarts. Restarting the Mac does both. After logging out and back in instead, click
 **Restart tmux** on the banner described above. To apply it without logging out, reload the job (see
-[Run as a background service](#run-as-a-background-service)), then stop the tmux server with
-`tmux -L <socket> kill-server`, where `<socket>` is `tmuxSocket` in `~/.agent-wrangler/config.json`.
+[Run as a background service](#run-as-a-background-service)), then stop the tmux server
+using the socket instructions above.
 Each of these stops every live session, but their cards survive, so resume them.
 
 ## How it works
