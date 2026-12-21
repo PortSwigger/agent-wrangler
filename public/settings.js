@@ -68,7 +68,7 @@ export const SETTINGS = [
     type: 'toggle',
     scope: 'server',
     label: 'Hide PR notifications the session already got',
-    help: 'Skip the board notification for a PR status change (checks, merge conflict, review threads, auto-merge) once the owning session has the same notice in its pane. The notification still shows when the session was not nudged (auto-fix off, a task-level PR, no live session) or when the notice is held back, for example behind a draft or a dialog.',
+    help: 'Skip the board notification for a PR status change (checks, merge conflict, review threads, auto-merge) once the owning session has the same notice in its pane. The notification still shows when the session was not nudged (auto-fix off, a task-level PR, no live session) or when a notice held back, for example behind a draft or a dialog, is still undelivered after a minute.',
     default: true,
   },
   {

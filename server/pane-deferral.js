@@ -58,7 +58,9 @@ export function createPaneDeferral({
     const q = pending.get(id) || [];
     // A repeat of the line already at the tail says nothing new — the same
     // poll-driven transition can be re-detected while the queue waits.
-    if (q.at(-1)?.text !== notice.text) q.push(notice);
+    const tail = q.at(-1);
+    if (tail?.text !== notice.text) q.push({ ...notice, onSent: notice.onSent ? [notice.onSent] : [] });
+    else if (notice.onSent) tail.onSent.push(notice.onSent);
     while (q.length > MAX_PENDING_PER_CARD) q.shift();
     pending.set(id, q);
   }
@@ -95,7 +97,8 @@ export function createPaneDeferral({
   // otherwise queue it for the next drain. `tmux`/`socket` override the lookup
   // for a pane the caller already holds (deliverPrNudge's post-resume handle,
   // which tmuxFor may not report yet). `onDefer(reason)` hears why a delivery
-  // was held back. Returns 'sent' | 'deferred'.
+  // was held back; `onSent()` hears when a deferred line is later pasted.
+  // Returns 'sent' | 'deferred'.
   // `allowWhileWorking` lets Codex mail through the notification gate during a
   // turn, while still checking for dialogs and a confirmed-empty composer.
   async function deliverOrDefer(options) {
@@ -110,9 +113,9 @@ export function createPaneDeferral({
     finally { inFlight.delete(id); }
   }
 
-  async function deliver({ id, text, tmux, socket, deferWhileWorking = false, allowWhileWorking = false, queueOnDefer = true, beforeSend, onDefer, canDeliver = () => true }) {
+  async function deliver({ id, text, tmux, socket, deferWhileWorking = false, allowWhileWorking = false, queueOnDefer = true, beforeSend, onDefer, onSent, canDeliver = () => true }) {
     const defer = (reason) => {
-      if (queueOnDefer) enqueue(id, { text, deferWhileWorking, allowWhileWorking, beforeSend, canDeliver });
+      if (queueOnDefer) enqueue(id, { text, deferWhileWorking, allowWhileWorking, beforeSend, onSent, canDeliver });
       try { onBlocked(id, reason); } catch {}
       try { onDefer?.(reason); } catch { /* a reporting hook must never change delivery */ }
       return 'deferred';
@@ -210,6 +213,7 @@ export function createPaneDeferral({
         if (rest.length) pending.set(id, rest);
         else pending.delete(id);
         onReady(id);
+        for (const line of sending) for (const cb of line.onSent) { try { cb(); } catch {} }
         delivered.push(id);
       } catch {
         // Keep the queue; the next drain retries.

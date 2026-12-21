@@ -39,6 +39,7 @@ import { runDispatch } from './dispatch-runner.js';
 import { createWakeHold, launchWithRetry } from './schedule-launch.js';
 import { runSessionAction } from './session-action-runner.js';
 import { deliverPrNudge } from './pr-nudge-runner.js';
+import { createPrAnnouncement } from './pr-announce.js';
 import { createSnoozeWakeSweeper } from './snooze-wake-runner.js';
 import { createFullSweepGuard } from './poll-guard.js';
 import { createRebuildCoalescer } from './rebuild-coalescer.js';
@@ -839,16 +840,8 @@ let lastControlActivity = Date.now();
 // starved by a long full sweep and never runs the transition diff below.
 const pollPrStatuses = createFullSweepGuard((only) => backgroundWork('pr-status-sweep', () => runPrStatusSweep(only)));
 
-// Broadcast a PR event once its pane nudge has been delivered. `nudged` is true
-// only when the session actually has the line: pasted into a live pane, or
-// carried by a woken session's resume. A held line (draft, dialog, unreadable
-// pane), a skipped owner or a failed wake leaves the board toast showing.
-function announceAfterNudge(event) {
-  return (mode) => {
-    broadcast({ ...event, nudged: mode === 'live' || mode === 'dormant' });
-    if (mode === 'dormant' || mode === 'dormant-held') return Promise.resolve(rebuild()).catch(() => {});
-    return undefined;
-  };
+function prAnnouncement(event) {
+  return createPrAnnouncement(event, { broadcast, rebuild, suppressHeld: () => suppressNudgedPrToasts() });
 }
 
 function allPrLinks() {
@@ -947,10 +940,11 @@ async function runPrStatusSweep(only) {
         // deliverPrNudge). Rebuild only on a genuine 'dormant' wake so the woken card
         // flips live promptly; an 'error' (resume failed) surfaces via onPrWakeError
         // and must NOT rebuild.
+        const announcement = prAnnouncement(checksEvent);
         deliverPrNudge(ev, entry, {
           message: prPaneNudge(ev, unresolvedByKey.get(`${ev.scope}:${ev.ownerId}:${ev.url}`)), tmuxFor, socketFor, paneDeferral,
-          sessionManager, onError: onPrWakeError,
-        }).then(announceAfterNudge(checksEvent)).catch(() => broadcast({ ...checksEvent, nudged: false }));
+          sessionManager, onError: onPrWakeError, onSent: announcement.onSent,
+        }).then(announcement.settle).catch(announcement.fail);
       }
       // A successful merge leaves the MERGED-state path (next poll) to remove the
       // link and nudge "merged"; either way we report the outcome now (board
@@ -963,9 +957,10 @@ async function runPrStatusSweep(only) {
         if (!target) broadcast({ ...mergeEvent, nudged: false });
         else {
           const phrase = res.ok ? 'auto-merged' : `auto-merge failed: ${res.error}`;
-          paneDeferral.deliverOrDefer({ id: ev.ownerId, text: prPaneLine(ev.number, ev.url, phrase), tmux: target, socket: socketFor(ev.ownerId) })
-            .then((sent) => broadcast({ ...mergeEvent, nudged: sent === 'sent' }))
-            .catch(() => broadcast({ ...mergeEvent, nudged: false }));
+          const announcement = prAnnouncement(mergeEvent);
+          paneDeferral.deliverOrDefer({ id: ev.ownerId, text: prPaneLine(ev.number, ev.url, phrase), tmux: target, socket: socketFor(ev.ownerId), onSent: announcement.onSent })
+            .then((sent) => announcement.settle(sent === 'sent' ? 'live' : 'held'))
+            .catch(announcement.fail);
         }
       }
     }
@@ -979,10 +974,11 @@ async function runPrStatusSweep(only) {
       const dirtyEvent = { type: 'pr-dirty', scope: ev.scope, sessionId: ev.ownerId, url: ev.url, number: ev.number };
       if (!dirtyNudge) broadcast({ ...dirtyEvent, nudged: false });
       else {
+        const announcement = prAnnouncement(dirtyEvent);
         deliverPrNudge(ev, entry, {
           message: prDirtyPaneNudge(ev), tmuxFor, socketFor, paneDeferral,
-          sessionManager, onError: onPrWakeError,
-        }).then(announceAfterNudge(dirtyEvent)).catch(() => broadcast({ ...dirtyEvent, nudged: false }));
+          sessionManager, onError: onPrWakeError, onSent: announcement.onSent,
+        }).then(announcement.settle).catch(announcement.fail);
       }
     }
     // Detect unresolved review-thread-count increases — own diff/baseline,
@@ -1003,10 +999,11 @@ async function runPrStatusSweep(only) {
                              url: ev.url, number: ev.number, count: ev.unresolvedCount, delta: ev.delta };
       if (!commentNudge) broadcast({ ...commentEvent, nudged: false });
       else {
+        const announcement = prAnnouncement(commentEvent);
         deliverPrNudge(ev, entry, {
           message: prUnresolvedPaneNudge(ev), tmuxFor, socketFor, paneDeferral,
-          sessionManager, onError: onPrWakeError,
-        }).then(announceAfterNudge(commentEvent)).catch(() => broadcast({ ...commentEvent, nudged: false }));
+          sessionManager, onError: onPrWakeError, onSent: announcement.onSent,
+        }).then(announcement.settle).catch(announcement.fail);
       }
     }
   }

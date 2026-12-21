@@ -159,12 +159,14 @@ auto-merge actions do not wait for the session's input to clear.
 ### PR notifications on the board
 
 Once the owning session has the same notice (pasted into its pane, or carried by
-the resume that wakes a dormant session), the board skips its notification. The notification is
-decided after delivery: a notice held back behind a draft, a dialog or an
-unreadable pane does not count, so the notification shows until the notice lands. **Hide PR notifications the session already got** in Settings → Automation
-controls this and is on by default. The notification still shows when the session was not
-nudged: Auto-fix off, a task-scope link, an archived or snoozed session, a held
-notice, a failed wake, or no session to deliver to. This covers checks, conflicts, review threads and auto-merge.
+the resume that wakes a dormant session), the board skips its notification. A notice held back
+behind a draft, a dialog, a busy turn or an unreadable pane waits up to a minute: if it lands in
+that time the board shows nothing, otherwise the notification shows then. **Hide PR notifications the session already got** in Settings → Automation
+controls this and is on by default; with it off, a held notice shows the notification straight
+away. The notification still shows at once when the session was not
+nudged: Auto-fix off, a task-scope link, an archived or snoozed session, a failed wake, or no
+session to deliver to. A notice still held when Agent Wrangler restarts is lost along with its
+notification. This covers checks, conflicts, review threads and auto-merge.
 
 A wake that is turned away with an error marked safe to retry, such as an extension still
 catching up after the computer wakes, is tried again up to six times, after 1, 2, 4, 8, 16
