@@ -278,10 +278,14 @@ token's card, under the per-tool rules there, and never as the board's user.
 ## Starting it
 
 `server/index.js` builds the session API once (`createSessionApi`) and calls `start({ port, host,
-fixed })` before the deck and board bind, so every launch names the port it actually got, and
-logs `session API at http://<host>:<port>`. A deck started with `--deck-only` runs the same
-startup with no board, so it serves its session API too. Another startup needs only the same two
-calls plus the handlers.
+fixed })` before the deck and board bind, and logs `session API at http://<host>:<port>`. Every
+dispatch, fork and resume waits until that listener is up (`SessionManager.holdLaunchesUntil`),
+including one an extension asks for while it is activated at boot, so each launch names the port
+the API actually got and finds it answering. A Claude session whose MCP server is unreachable at
+launch marks it failed and does not retry, so a launch made earlier would keep a failed Wrangler
+MCP until reconnected with `/mcp`. If the API is not up within 60 seconds the held launches go
+ahead anyway. A deck started with `--deck-only` runs the same startup with no board, so it serves
+its session API too. Another startup needs only the same two calls plus the handlers.
 
 ## Requests during restart draining
 

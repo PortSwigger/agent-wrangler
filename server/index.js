@@ -227,6 +227,13 @@ function quarantineFor(id, err) {
   log(`[agent-wrangler] extension ${id} quarantined (${entry?.external ? 'installed' : 'builtin'}): ${reason}`);
 }
 const sessionManager = new SessionManager({ runWork: restartBarrier.run });
+// Held from here, before boot activation can reach it, until main() has the
+// session API listening (see holdLaunchesUntil).
+let releaseLaunches;
+sessionManager.holdLaunchesUntil(new Promise((resolve) => { releaseLaunches = resolve; }), {
+  timeoutMs: 60 * 1000,
+  onTimeout: () => logWarn('[agent-wrangler] session API not listening after 60s; releasing held launches'),
+});
 // Takes a worktree's devcontainer out of Docker once the worktree folder is
 // gone, whoever removed it (devcontainer-reaper.js), on the ledger's record of
 // which compose project was seen running for which folder. Ticked from start()
@@ -1886,14 +1893,15 @@ async function main() {
   // KeepAlive never notices. The lock is released by its own exit handler.
   // Detached once listening: the server also emits 'error' for a failed accept
   // (EMFILE under fd pressure), which must stay a logged, survivable event.
-  // The session API binds before anything can launch a session, so every
-  // launch names the port it actually got.
+  // Launches are held until this resolves, so every launch names the port the
+  // session API actually got and finds it listening.
   try {
     await sessionApi.start({ port: sessionApiPort(), host: HOST, fixed: Boolean(process.env.AW_SESSION_API_PORT) });
   } catch (err) {
     logError(listenErrorMessage(err, err?.port, 'set AW_SESSION_API_PORT to use another'));
     process.exit(1);
   }
+  releaseLaunches();
 
   // The deck binds first, so the board's page names a port that answers. A
   // taken default deck port falls back to one the OS picks; one set with

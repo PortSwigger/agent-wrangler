@@ -481,6 +481,49 @@ test('hasLaunchInFlight covers a dispatch until it settles', async () => {
   assert.equal(sm.hasLaunchInFlight(), false);
 });
 
+test('held launches: dispatch, fork and resume wait for the gate, then run', async () => {
+  const sm = smForDispatch();
+  const launched = [];
+  sm._newSession = async () => { launched.push('dispatch'); };
+  sm._doFork = async () => { launched.push('fork'); };
+  sm._doResume = async () => { launched.push('resume'); };
+  let ready;
+  sm.holdLaunchesUntil(new Promise((r) => { ready = r; }));
+  const all = Promise.all([
+    sm.dispatch({ cwd: os.tmpdir(), intent: 'x' }),
+    sm.fork({ sourceId: 's1' }),
+    sm.resume('s2', os.tmpdir()),
+  ]);
+  assert.equal(sm.isResuming('s2'), true, 'a held resume still coalesces a second caller');
+  assert.equal(sm.hasLaunchInFlight(), true, 'a held launch keeps a restart from reading the board as quiet');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(launched, []);
+  ready();
+  await all;
+  assert.deepEqual(launched.sort(), ['dispatch', 'fork', 'resume']);
+  assert.equal(sm._launchGate, null);
+});
+
+test('without a held gate a resume starts synchronously, as before', () => {
+  const sm = new SessionManager();
+  let started = false;
+  sm._doResume = async () => { started = true; };
+  sm.resume('s1', os.tmpdir());
+  assert.equal(started, true);
+});
+
+test('a held gate opens on its timeout when the API never comes up', async () => {
+  const sm = new SessionManager();
+  let warned = 0;
+  sm.holdLaunchesUntil(new Promise(() => {}), { timeoutMs: 20, onTimeout: () => { warned += 1; } });
+  let started = false;
+  sm._doResume = async () => { started = true; };
+  await sm.resume('s1', os.tmpdir());
+  assert.equal(started, true);
+  assert.equal(warned, 1);
+  assert.equal(sm._launchGate, null);
+});
+
 test('resumeEntry drops archivedAt, snooze, suspendedAt, and suspendPending — resume returns to the board live and un-suspended', () => {
   const prev = {
     intent: 'fix', createdAt: 100,
