@@ -259,7 +259,7 @@ test('hideTool sees an outside client as its own extension\'s view of it', () =>
 });
 
 // End to end: the real session API listener, check, MCP handler and admin.
-async function withClientApi(fn, { seed } = {}) {
+async function withClientApi(fn, { seed, ready } = {}) {
   const { manifest, seen } = scoped();
   _resetExtensionsForTests();
   const ext = getExtensions({ cfg: {}, builtin: [manifest] });
@@ -274,7 +274,7 @@ async function withClientApi(fn, { seed } = {}) {
     ext: { hideTool: createToolFilter(ext, () => ({})), clientScopes: () => ext.clientScopes },
     outsideClients: { seen: (c) => admin.seen(c), called: (...a) => admin.called(...a) },
   };
-  const api = createSessionApi({ dataDir, cardState: () => 'running', handlers: { '/mcp': createMcpRequestHandler(deps), '/pr-attach': (q, s, c) => s.end(String(c)) } });
+  const api = createSessionApi({ dataDir, cardState: () => 'running', ready, handlers: { '/mcp': createMcpRequestHandler(deps), '/pr-attach': (q, s, c) => s.end(String(c)) } });
   admin = createClientAdmin({ clients: api.clients, scopes: () => ext.clientScopes, extLabel: () => 'Fake', endpoint: () => api.endpoint(), log: (m) => logs.push(m) });
   const port = await api.start({ port: 0 });
   try {
@@ -310,6 +310,31 @@ test('session API: a client token lists only its scopes\' extension tools, no se
     const press = await rpc(port, 'tools/call', { name: 'fake_press', arguments: {} }, bearer(token));
     assert.equal(press.body.result?.isError ?? Boolean(press.body.error), true, 'a tool outside its scopes cannot be called');
   });
+});
+
+test('session API: requests held until ready keep their caller: a session acts as its card, a client keeps its scopes', async () => {
+  let open;
+  const ready = new Promise((resolve) => { open = resolve; });
+  await withClientApi(async ({ api, admin, port }) => {
+    const client = admin.mint({ name: 'jobs-bot', scopes: ['fake:jobs'], days: 30 }).token;
+    const session = api.tokens.issue('LIVE');
+    let settled = false;
+    const pending = Promise.all([
+      rpc(port, 'tools/list', {}, bearer(client)),
+      rpc(port, 'tools/call', { name: 'fake_press', arguments: {} }, bearer(client)),
+      rpc(port, 'tools/call', { name: 'list_sessions', arguments: {} }, bearer(session)),
+      fetch(`http://127.0.0.1:${port}/pr-attach`, { method: 'POST', headers: bearer(session), body: '{}' }).then((r) => r.text()),
+    ]).finally(() => { settled = true; });
+    assert.equal((await rpc(port, 'tools/list', {}, bearer('awc_unknown'))).status, 403, 'the caller check answers before ready');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(settled, false, 'an accepted request waits for ready');
+    open();
+    const [listed, press, sessions, attached] = await pending;
+    assert.deepEqual(listed.body.result.tools.map((t) => t.name).sort(), ['fake_boom', 'fake_list']);
+    assert.equal(press.body.result?.isError ?? Boolean(press.body.error), true, 'a tool outside its scopes still cannot be called');
+    assert.equal(sessions.body.result.structuredContent.caller.sessionId, 'LIVE');
+    assert.equal(attached, 'LIVE');
+  }, { ready });
 });
 
 test('session API: a client\'s call to a tool it was not offered is logged as refused', async () => {

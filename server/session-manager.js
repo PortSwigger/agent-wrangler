@@ -526,6 +526,7 @@ export class SessionManager {
     this._deathsSeeded = false; // the first scan seeds without logging: those panes predate us
     this._resuming = new Map(); // card id -> in-flight resume promise (coalesces concurrent resumes)
     this._launchesInFlight = 0; // dispatches/forks between their first side effect and map.set
+    this._launchGate = null; // pending while launches are held (holdLaunchesUntil)
     this.codeVersion = null;
     this._extensionToolFingerprint = () => undefined;
     // Seam (like _newSession/_save) so a test can observe/stub the one call in
@@ -1429,7 +1430,8 @@ export class SessionManager {
   resume(sessionId, cwd, opts = {}) {
     const existing = this._resuming.get(sessionId);
     if (existing) return existing;
-    const p = Promise.resolve(this._runWork(() => this._doResume(sessionId, cwd, opts), `session:resume:${sessionId}`))
+    const run = () => this._runWork(() => this._doResume(sessionId, cwd, opts), `session:resume:${sessionId}`);
+    const p = Promise.resolve(this._launchGate ? this._launchGate.then(run) : run())
       .finally(() => this._resuming.delete(sessionId));
     this._resuming.set(sessionId, p);
     return p;
@@ -1450,9 +1452,24 @@ export class SessionManager {
     return this._resuming.size > 0 || this._launchesInFlight > 0;
   }
 
+  // A launch bakes the session API's port into the agent's MCP config, so until
+  // that API is listening (server/index.js) every dispatch, fork and resume
+  // waits here; one launched sooner would fail to connect and stay failed. The
+  // wait sits outside runWork, so a restart drain is not held by it. A `ready`
+  // that rejects refuses the held launches rather than letting them run early.
+  holdLaunchesUntil(ready) {
+    const gate = Promise.resolve(ready).then(() => {
+      if (this._launchGate === gate) this._launchGate = null;
+    });
+    gate.catch(() => {});
+    this._launchGate = gate;
+    return gate;
+  }
+
   async _whileLaunching(launch, label = 'session:launch') {
     this._launchesInFlight += 1;
     try {
+      if (this._launchGate) await this._launchGate;
       return await this._runWork(launch, label);
     } finally {
       this._launchesInFlight -= 1;

@@ -228,6 +228,10 @@ function quarantineFor(id, err) {
   log(`[agent-wrangler] extension ${id} quarantined (${entry?.external ? 'installed' : 'builtin'}): ${reason}`);
 }
 const sessionManager = new SessionManager({ runWork: restartBarrier.run });
+// Held from here, before boot activation can reach it, until main() has the
+// session API listening (see holdLaunchesUntil).
+let releaseLaunches;
+sessionManager.holdLaunchesUntil(new Promise((resolve) => { releaseLaunches = resolve; }));
 // Takes a worktree's devcontainer out of Docker once the worktree folder is
 // gone, whoever removed it (devcontainer-reaper.js), on the ledger's record of
 // which compose project was seen running for which folder. Ticked from start()
@@ -1329,6 +1333,12 @@ const statusEventHandler = createStatusEventHandler({
   onEvent: () => { rebuild().catch(() => {}); },
 });
 
+// The session API listens before the boot adopt hooks run, since an extension's
+// hook may wait on a launch that needs it, but its requests wait for `ready`
+// until the first rebuild has built the board its tools read.
+let openSessionApi;
+const sessionApiOpen = new Promise((resolve) => { openSessionApi = resolve; });
+
 const sessionApi = createSessionApi({
   dataDir: DATA_DIR,
   cardState: (id) => {
@@ -1338,6 +1348,7 @@ const sessionApi = createSessionApi({
     return entry.tmux && sessionManager.alive.has(entry.tmux) ? 'running' : 'stopped';
   },
   handlers: { '/mcp': mcpRequestHandler, '/pr-attach': restartBarrier.http(prAttachHandler, 'http:/pr-attach'), '/pr-model': prModelHandler, '/status-event': restartBarrier.http(statusEventHandler, 'http:/status-event') },
+  ready: sessionApiOpen,
   log, logWarn, logError,
 });
 // Settings' Outside MCP clients panel and the MCP layer's reports of their use
@@ -1812,6 +1823,22 @@ async function main() {
   staleGuiSession = await sessionManager.checkGuiSession();
   if (staleGuiSession) logWarn(`[gui-session] tmux server on socket ${staleGuiSession.socket} is in an old macOS login session; windows its agents open can't be focused`);
   setTmuxBin(sessionManager.tmuxBin);
+  // A failed bind must end the process. Without this listener the error reaches
+  // the last-resort uncaughtException guard above, which only logs — leaving a
+  // process that holds the instance lock and serves nothing, which a supervisor's
+  // KeepAlive never notices. The lock is released by its own exit handler.
+  // Detached once listening: the server also emits 'error' for a failed accept
+  // (EMFILE under fd pressure), which must stay a logged, survivable event.
+  // Launches are held until this resolves, so every launch names the port the
+  // session API actually got and finds it listening. Nothing awaited before it
+  // can wait on a launch; the adopt hooks below can.
+  try {
+    await sessionApi.start({ port: sessionApiPort(), host: HOST, fixed: Boolean(process.env.AW_SESSION_API_PORT) });
+  } catch (err) {
+    logError(listenErrorMessage(err, err?.port, 'set AW_SESSION_API_PORT to use another'));
+    process.exit(1);
+  }
+  releaseLaunches();
   // Re-run the launch context for every active session before the first build
   // (reason `adopt`): extensions repair per-session state that went stale while
   // the server was down (task-memory repoints each memory symlink at its task's
@@ -1821,6 +1848,7 @@ async function main() {
     await sessionManager.launchContext(sessionId, 'adopt').catch((err) => logError(`[launch-context] adopt failed for ${sessionId}`, err));
   }
   await rebuild();
+  openSessionApi();
 
   // Watch state files for instant updates; also poll to refresh cost/liveness.
   const watcher = createWatcher();
@@ -1881,21 +1909,6 @@ async function main() {
   watchAutoEffortSources(broadcastAgents);
   startPriceCatalogRefresh();
   startCodexCatalogRefresh();
-
-  // A failed bind must end the process. Without this listener the error reaches
-  // the last-resort uncaughtException guard above, which only logs — leaving a
-  // process that holds the instance lock and serves nothing, which a supervisor's
-  // KeepAlive never notices. The lock is released by its own exit handler.
-  // Detached once listening: the server also emits 'error' for a failed accept
-  // (EMFILE under fd pressure), which must stay a logged, survivable event.
-  // The session API binds before anything can launch a session, so every
-  // launch names the port it actually got.
-  try {
-    await sessionApi.start({ port: sessionApiPort(), host: HOST, fixed: Boolean(process.env.AW_SESSION_API_PORT) });
-  } catch (err) {
-    logError(listenErrorMessage(err, err?.port, 'set AW_SESSION_API_PORT to use another'));
-    process.exit(1);
-  }
 
   // The deck binds first, so the board's page names a port that answers. A
   // taken default deck port falls back to one the OS picks; one set with

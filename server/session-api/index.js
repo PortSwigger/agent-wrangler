@@ -19,10 +19,15 @@ export { carriesSessionCredential } from './check.js';
 // deployment can plug in its own check (docs/session-api.md). `clients` is the
 // outside-client store (clients.js) the human mints tokens into from Settings;
 // the laptop check accepts those tokens only while the listener is bound to
-// loopback, which it reads off the bound socket.
-export function createSessionApi({ dataDir, cardState, handlers, resolve, log = () => {}, logWarn = () => {}, logError = () => {} }) {
+// loopback, which it reads off the bound socket. A request that passes the
+// check waits for `ready`, when given, before its handler runs, with the same
+// arguments: the server can listen before it can serve.
+export function createSessionApi({ dataDir, cardState, handlers: given, ready = null, resolve, log = () => {}, logWarn = () => {}, logError = () => {} }) {
   const tokens = createTokenStore({ file: path.join(dataDir, 'session-tokens.json'), onError: logError });
   const clients = createClientStore({ file: path.join(dataDir, 'outside-clients.json'), onError: logError });
+  const handlers = ready
+    ? Object.fromEntries(Object.entries(given).map(([route, h]) => [route, async (...args) => { await ready; return h(...args); }]))
+    : given;
   let server = null;
   const boundAddress = () => (server?.listening ? server.address()?.address ?? null : null);
   const check = resolve || createLaptopCheck({ tokens, clients, boundAddress, cardState, logWarn });
