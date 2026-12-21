@@ -1333,14 +1333,10 @@ const statusEventHandler = createStatusEventHandler({
 });
 
 // The session API listens before the boot adopt hooks run, since an extension's
-// hook may wait on a launch that needs it, but its requests wait here until the
-// first rebuild has built the board its tools read.
+// hook may wait on a launch that needs it, but its requests wait for `ready`
+// until the first rebuild has built the board its tools read.
 let openSessionApi;
 const sessionApiOpen = new Promise((resolve) => { openSessionApi = resolve; });
-const afterBoardBuilt = (handler) => async (req, res) => {
-  await sessionApiOpen;
-  return handler(req, res);
-};
 
 const sessionApi = createSessionApi({
   dataDir: DATA_DIR,
@@ -1350,12 +1346,8 @@ const sessionApi = createSessionApi({
     if (entry.archivedAt) return 'archived';
     return entry.tmux && sessionManager.alive.has(entry.tmux) ? 'running' : 'stopped';
   },
-  handlers: {
-    '/mcp': afterBoardBuilt(mcpRequestHandler),
-    '/pr-attach': afterBoardBuilt(restartBarrier.http(prAttachHandler, 'http:/pr-attach')),
-    '/pr-model': afterBoardBuilt(prModelHandler),
-    '/status-event': afterBoardBuilt(restartBarrier.http(statusEventHandler, 'http:/status-event')),
-  },
+  handlers: { '/mcp': mcpRequestHandler, '/pr-attach': restartBarrier.http(prAttachHandler, 'http:/pr-attach'), '/pr-model': prModelHandler, '/status-event': restartBarrier.http(statusEventHandler, 'http:/status-event') },
+  ready: sessionApiOpen,
   log, logWarn, logError,
 });
 // Settings' Outside MCP clients panel and the MCP layer's reports of their use

@@ -286,8 +286,9 @@ boot or from an `adopt` hook, so each launch names the port the API actually got
 answering. Nothing awaited before `start()` can wait on a launch, and a failed bind ends the
 process, so a held launch never goes ahead without the API. A Claude session whose MCP server is
 unreachable at launch marks it failed and does not retry, which is why a launch must not run
-earlier. Requests reaching the API before the first board build wait for it, so tools never read
-an unbuilt board. A deck started with `--deck-only` runs the same startup with no board, so it
+earlier. Requests reaching the API before the first board build pass the caller check, then wait
+for that build (`createSessionApi`'s `ready`) with their caller unchanged, so tools never read an
+unbuilt board. A deck started with `--deck-only` runs the same startup with no board, so it
 serves its session API too. Another startup needs only the same two calls plus the handlers.
 
 ## Requests during restart draining
