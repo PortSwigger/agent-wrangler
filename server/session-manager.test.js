@@ -1738,7 +1738,8 @@ test('resume() re-grants the persisted entry.addDirs, and keeps them on the rebu
   sm.killForSession = async () => [];
   sm._newSession = async (_t, _d, inner) => { captured = inner; };
   await sm.resume('card-git-access', os.tmpdir());
-  assert.ok(captured.includes("'--add-dir' '/projects/main/.git'"));
+  assert.doesNotMatch(captured, /--add-dir/);
+  assert.ok(captured.includes('sandbox_workspace_write.writable_roots=["/projects/main/.git"]'));
   assert.deepEqual(sm.map.get('card-git-access').addDirs, ['/projects/main/.git']);
 });
 
@@ -1782,7 +1783,7 @@ test('resume() threads trustCodexLaunchCwd into ensureCodexTrust, keyed on the e
   assert.deepEqual(trusted, ['/repo']);
 });
 
-test('resume() adds the linked worktree common git-dir via --add-dir for a codex entry', async () => {
+test('resume() grants both linked worktree git directories as Codex writable roots', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-resume-wt-'));
   const { worktreePath, gitDir } = realWorktreeRepo(root);
   const worktreeGitDir = execFileSync('git', ['-C', worktreePath, 'rev-parse', '--path-format=absolute', '--git-dir'], { encoding: 'utf8' }).trim();
@@ -1799,8 +1800,8 @@ test('resume() adds the linked worktree common git-dir via --add-dir for a codex
   let captured = '';
   sm._newSession = async (_t, _d, inner) => { captured = inner; };
   await sm.resume('card-wt', worktreePath);
-  assert.ok(captured.includes(`'--add-dir' '${gitDir}'`), captured);
-  assert.ok(captured.includes(`'--add-dir' '${worktreeGitDir}'`), captured);
+  assert.doesNotMatch(captured, /--add-dir/);
+  assert.ok(captured.includes(`sandbox_workspace_write.writable_roots=["${worktreeGitDir}","${gitDir}"]`), captured);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -3489,7 +3490,7 @@ test('resume() grants the common git-dir from the entry cwd even without a workt
   let captured = '';
   sm._newSession = async (_t, _d, inner) => { captured = inner; };
   await sm.resume('card-cwd-wt', worktreePath);
-  assert.ok(captured.includes(`'--add-dir' '${gitDir}'`), captured);
+  assert.ok(captured.includes('sandbox_workspace_write.writable_roots=') && captured.includes(JSON.stringify(gitDir)), captured);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -3558,7 +3559,7 @@ test('resume launch context preserves restore and wake reasons and normalizes ot
     sm._newSession = async (_t, _d, i) => { inner = i; };
     await sm.resume('card-ctx', os.tmpdir(), reason ? { reason } : {});
     assert.deepEqual(asked, [{ sid: 'card-ctx', task: { id: 'T3', name: 'n' }, agent: 'codex', runtime: 'local', reason: want }]);
-    assert.ok(inner.includes("AW_X='from-ctx'") && inner.includes("'--add-dir' '/granted'"));
+    assert.ok(inner.includes("AW_X='from-ctx'") && inner.includes('sandbox_workspace_write.writable_roots=["/granted"]'));
   }
 });
 

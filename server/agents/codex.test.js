@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codex } from './codex.js';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { adapterForContainerProcess } from './index.js';
 import { shellQuote } from './claude.js';
 import { postToolHookOverrides } from '../codex-hook-config.js';
@@ -68,8 +68,40 @@ test('codex buildResume: resume id, flags re-applied, no prompt', () => {
   const cmd = codex.buildResume({ sessionId: 'BID', resumeId: 'ROLL-UUID', ...memory });
   assert.match(cmd, /codex 'resume' 'ROLL-UUID'/);
   assert.match(cmd, /'--sandbox' 'workspace-write'/);
-  assert.match(cmd, /'--add-dir' '\/memory\/tasks\/T1'/);
+  assert.doesNotMatch(cmd, /--add-dir/);
+  assert.ok(cmd.includes(`'-c' 'sandbox_workspace_write.writable_roots=["/memory/tasks/T1"]'`));
   assert.match(cmd, /AW_SESSION_ID='BID'/);
+});
+
+test('resume merges configured, extension and session folders into one quoted override', () => {
+  const home = mkdtempSync(`${process.env.CODEX_HOME}/custom-`);
+  writeFileSync(`${home}/config.toml`, `
+    [sandbox_workspace_write]
+    writable_roots = [
+      "/cache", # user setting
+      '/shared',
+    ]
+    [other]
+    writable_roots = ["/unrelated"]
+  `);
+  const addDirs = ['/shared', '/repo/.git', '/repo with "quotes"', "/user's folder", '/back\\slash'];
+  const launchContext = { ...memory.launchContext, env: { CODEX_HOME: home } };
+  const opts = { launchContext, sessionId: 'BID', resumeId: 'R', addDirs, codexPolicy: { approveForMe: true } };
+  const cmd = codex.buildResume(opts);
+  const roots = ['/cache', '/shared', '/memory/tasks/T1', ...addDirs.slice(1)];
+  assert.ok(cmd.includes(shellQuote(`sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`)));
+  assert.equal(cmd.match(/sandbox_workspace_write\.writable_roots=/g).length, 1);
+  assert.match(cmd, /--approve-for-me/);
+  assert.doesNotMatch(cmd, /--add-dir/);
+  assert.doesNotMatch(codex.buildResume({ ...opts, remote: true }), /\/cache/);
+});
+
+test('resume leaves roots alone without grants or outside workspace-write', () => {
+  const opts = { sessionId: 'BID', resumeId: 'R' };
+  assert.doesNotMatch(codex.buildResume(opts), /--add-dir|writable_roots/);
+  for (const codexPolicy of [{ sandbox: 'read-only' }, { sandbox: 'danger-full-access' }, { bypass: true }]) {
+    assert.doesNotMatch(codex.buildResume({ ...opts, ...memory, addDirs: ['/a'], codexPolicy }), /--add-dir|writable_roots/);
+  }
 });
 
 test('codex buildFork: forks source into new board identity, prompt trails', () => {
@@ -209,7 +241,7 @@ test('add-dir grants ride every sandbox but read-only', () => {
   assert.doesNotMatch(ro, /--add-dir/);
 });
 
-test('codexPolicy bypass drops sandbox, approval and network grant but keeps add-dirs and MCP', () => {
+test('codexPolicy bypass drops sandbox, approval and network grant but keeps MCP', () => {
   const codexPolicy = { bypass: true };
   const cmds = [
     codex.buildLaunch({ ...base, intent: '', addDirs: ['/a'], codexPolicy }),
@@ -219,8 +251,10 @@ test('codexPolicy bypass drops sandbox, approval and network grant but keeps add
   for (const cmd of cmds) {
     assert.match(cmd, /'--dangerously-bypass-approvals-and-sandbox'/);
     assert.doesNotMatch(cmd, /--sandbox|--ask-for-approval|network_access/);
-    assert.match(cmd, /'--add-dir' '\/memory\/tasks\/T1'/);
-    assert.match(cmd, /'--add-dir' '\/a'/);
+    if (!cmd.includes("codex 'resume'")) {
+      assert.match(cmd, /'--add-dir' '\/memory\/tasks\/T1'/);
+      assert.match(cmd, /'--add-dir' '\/a'/);
+    }
     assert.match(cmd, /mcp_servers\.agent-wrangler\.url=/);
     assert.match(cmd, /developer_instructions=/);
   }
