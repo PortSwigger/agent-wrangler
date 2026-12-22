@@ -49,3 +49,11 @@ test('isValidCron: accepts real expressions, rejects empty/garbage', () => {
   assert.equal(isValidCron('not a cron'), false);
   assert.equal(isValidCron(null), false);
 });
+
+test('isValidCron: rejects hashed (H) fields, which pick a different time on each parse', () => {
+  assert.equal(isValidCron('H * * * *'), false);
+  assert.equal(isValidCron('H/5 * * * *'), false);
+  assert.equal(isValidCron('0 9 * * H'), false);
+  assert.equal(isValidCron('0 9 * * THU'), true);
+  assert.equal(nextRunAt({ kind: 'cron', cron: 'H 9 * * *', tz: 'UTC' }, at(2026, 5, 24, 6, 0, 0)), null);
+});
