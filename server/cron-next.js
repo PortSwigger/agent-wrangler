@@ -1,9 +1,18 @@
-import cronParser from 'cron-parser';
+import { CronExpressionParser } from 'cron-parser';
+
+const PREDEFINED = new Set(['@yearly', '@monthly', '@weekly', '@daily', '@hourly']);
+
+function parseCron(cron, options) {
+  if (/H/.test(cron.replace(/thu/gi, ''))) throw new Error(`Unsupported hashed cron field: ${cron}`);
+  const trimmed = cron.trim();
+  if (trimmed.startsWith('@') && !PREDEFINED.has(trimmed)) throw new Error(`Unsupported cron alias: ${cron}`);
+  return CronExpressionParser.parse(cron, options);
+}
 
 // The ONLY import site for `cron-parser` — every other module (store, tests)
 // depends on this `nextRunAt` surface, not on the dep directly, so the cron-parser
-// API (v4 `parseExpression` vs v5 `CronExpressionParser.parse`) is isolated to one
-// file and the rest of the server stays testable without it.
+// API (v5 `CronExpressionParser.parse`) is isolated to one file and the rest of
+// the server stays testable without it.
 //
 // Compute the next firing instant (epoch ms) for a schedule's `when`, evaluated
 // from `fromMs`:
@@ -21,7 +30,7 @@ export function nextRunAt(when, fromMs) {
   }
   if (when.kind === 'cron') {
     try {
-      const interval = cronParser.parseExpression(when.cron, {
+      const interval = parseCron(when.cron, {
         currentDate: new Date(fromMs),
         tz: when.tz || undefined,
       });
@@ -39,7 +48,7 @@ export function nextRunAt(when, fromMs) {
 export function isValidCron(cron) {
   if (typeof cron !== 'string' || !cron.trim()) return false;
   try {
-    cronParser.parseExpression(cron);
+    parseCron(cron);
     return true;
   } catch {
     return false;
