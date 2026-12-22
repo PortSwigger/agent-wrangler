@@ -1,9 +1,11 @@
 import { CronExpressionParser } from 'cron-parser';
 
-const HASHED_FIELD = /H(?!U)/;
+const PREDEFINED = new Set(['@yearly', '@monthly', '@weekly', '@daily', '@hourly']);
 
 function parseCron(cron, options) {
-  if (HASHED_FIELD.test(cron)) throw new Error(`Unsupported hashed cron field: ${cron}`);
+  if (/H/.test(cron.replace(/thu/gi, ''))) throw new Error(`Unsupported hashed cron field: ${cron}`);
+  const trimmed = cron.trim();
+  if (trimmed.startsWith('@') && !PREDEFINED.has(trimmed)) throw new Error(`Unsupported cron alias: ${cron}`);
   return CronExpressionParser.parse(cron, options);
 }
 

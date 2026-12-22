@@ -55,5 +55,14 @@ test('isValidCron: rejects hashed (H) fields, which pick a different time on eac
   assert.equal(isValidCron('H/5 * * * *'), false);
   assert.equal(isValidCron('0 9 * * H'), false);
   assert.equal(isValidCron('0 9 * * THU'), true);
+  assert.equal(isValidCron('0 9 * * THu'), true);
+  assert.equal(isValidCron('0 9 * * tHu'), true);
+  assert.equal(isValidCron('0 9 * * mon,tHU'), true);
+  assert.equal(isValidCron('0 9 * * Tue-tHu'), true);
   assert.equal(nextRunAt({ kind: 'cron', cron: 'H 9 * * *', tz: 'UTC' }, at(2026, 5, 24, 6, 0, 0)), null);
+});
+
+test('isValidCron: accepts only the predefined aliases cron-parser 4 did', () => {
+  for (const alias of ['@yearly', '@monthly', '@weekly', '@daily', '@hourly']) assert.equal(isValidCron(alias), true);
+  for (const alias of ['@annually', '@minutely', '@secondly', '@weekdays', '@weekends']) assert.equal(isValidCron(alias), false);
 });
