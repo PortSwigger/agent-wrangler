@@ -2,6 +2,7 @@ import { claudeLastTurn } from './turn-outcome.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { CLAUDE_DIR } from './claude-paths.js';
 import { costUsd } from './pricing.js';
 import { stripPastedContentWrapper } from './pasted-content.js';
@@ -315,7 +316,23 @@ export async function activityInRange(sessionId, startMs, endMs, projectsDir = P
 }
 
 function emptyState(transcript, since = 0) {
-  return { transcript, since, offset: 0, totals: {}, subAgentTotals: {}, advisorTotals: {}, subAdvisorTotals: {}, subAgents: [], legacyAgents: new Map(), subFiles: new Map(), leftover: '', lastActivity: 0, summary: null, aiTitle: null, currentModel: null, seenUsageIds: new Set(), apiError: false, apiErrorText: null };
+  return { transcript, since, offset: 0, totals: {}, subAgentTotals: {}, advisorTotals: {}, subAdvisorTotals: {}, subAgents: [], legacyAgents: new Map(), subFiles: new Map(), leftover: '', lastActivity: 0, summary: null, aiTitle: null, currentModel: null, seenUsageIds: new Set(), apiError: false, apiErrorText: null,
+    pendingTools: new Map(), backgroundShells: new Map() };
+}
+
+function scanBackgroundShells(entry, state) {
+  const content = entry.message.content;
+  if (!Array.isArray(content)) return;
+  const startedAt = Date.parse(entry.timestamp);
+  for (const block of content) {
+    if (block?.type === 'tool_use') state.pendingTools.set(block.id, Number.isFinite(startedAt) ? startedAt : Infinity);
+    if (block?.type === 'tool_result') state.pendingTools.delete(block.tool_use_id);
+  }
+  const { backgroundTaskId, backgroundOutputPath } = entry.toolUseResult || {};
+  if (typeof backgroundTaskId === 'string' && /^[a-z0-9]+$/i.test(backgroundTaskId)
+    && typeof backgroundOutputPath === 'string' && Number.isFinite(startedAt)) {
+    state.backgroundShells.set(backgroundTaskId, { file: backgroundOutputPath, startedAt });
+  }
 }
 
 // Add one per-model totals bag into another (the shape addUsage builds), so the
@@ -415,6 +432,7 @@ export function scanLine(line, state) {
   const inherited = state.since > 0 && entry.timestamp && Date.parse(entry.timestamp) < state.since;
   const msg = entry.message;
   if (!msg) return;
+  if (state.pendingTools && !entry.isSidechain) scanBackgroundShells(entry, state);
   if (!inherited && !entry.isSidechain && !entry.isApiErrorMessage && msg.role === 'assistant' && typeof msg.model === 'string' && msg.model && !msg.model.startsWith('<')) {
     state.currentModel = msg.model;
   }
@@ -766,6 +784,46 @@ export function analyze(sessionId, projectsDir = PROJECTS_DIR, { since = 0 } = {
   });
   inFlight.set(key, p);
   return p;
+}
+
+// A detached Bash command can write to its task log while the transcript stays quiet.
+export async function backgroundShellActivity(sessionId, count, launchedAt, {
+  projectsDir = PROJECTS_DIR,
+  tempRoots = ['/tmp', '/private/tmp', os.tmpdir()],
+} = {}) {
+  const transcript = await findTranscript(sessionId, projectsDir);
+  if (!transcript) return null;
+  try {
+    const before = await fsp.stat(transcript);
+    await analyze(sessionId, projectsDir, { since: cache.get(sessionId)?.since ?? 0 });
+    const state = cache.get(sessionId);
+    if (state?.transcript !== transcript || state.leftover || state.apiError
+      || state.subAgents.some((agent) => agent.status === 'running')
+      || [...state.pendingTools.values()].some((startedAt) => startedAt >= launchedAt)) return null;
+
+    const bucket = path.basename(path.dirname(transcript));
+    let logCount = 0;
+    let lastOutput = 0;
+    for (const [taskId, { file, startedAt }] of state.backgroundShells) {
+      if (startedAt < launchedAt) continue;
+      const expected = (root) => path.join(root, `claude-${process.getuid()}`, bucket, sessionId, 'tasks', `${taskId}.output`);
+      if (!tempRoots.some((root) => expected(root) === file)) return null;
+      const output = await fsp.lstat(file).catch((err) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (output && !output.isFile()) return null;
+      if (output) {
+        logCount++;
+        lastOutput = Math.max(lastOutput, output.mtimeMs, startedAt);
+      }
+    }
+    const after = await fsp.stat(transcript);
+    if (logCount < count || before.mtimeMs !== after.mtimeMs || state.offset !== after.size) return null;
+    return Math.max(after.mtimeMs, state.lastActivity, lastOutput);
+  } catch {
+    return null;
+  }
 }
 
 async function analyzeOnce(sessionId, projectsDir, since) {

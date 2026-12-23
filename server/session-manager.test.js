@@ -3314,10 +3314,30 @@ test('suspendPending: still waits for idle (a pending+working session is not sus
   assert.deepEqual(out, []);
 });
 
-test('suspendable: a live background shell blocks the idle timer (avoids the noisy resume)', () => {
+test('suspendable: a background shell with unknown output activity blocks the timer', () => {
   const now = 99 * 60 * 60 * 1000;
   assert.deepEqual(
     suspendableSessions([cand({ hasBackgroundShell: true, lastActivity: 0 })], { idleMs: 1, now }), []);
+});
+
+test('suspendable: both idle and working sessions can qualify with quiet background shells', () => {
+  const now = 1000;
+  for (const status of ['idle', 'working']) {
+    const stale = { status, hasBackgroundShell: true, lastActivity: 100, backgroundActivityAt: 200 };
+    assert.equal(suspendableSessions([cand(stale)], { idleMs: 800, now }).length, 1);
+    for (const exclude of [
+      { attached: true },
+      { blocked: true },
+      { status: 'needs-you' },
+      { backgroundActivityAt: 201 },
+      { lastActivity: 201 },
+      { relaunchedAt: 201 },
+      { createdAt: 201 },
+      { idleMs: null, suspendPending: true },
+    ]) {
+      assert.deepEqual(suspendableSessions([cand({ ...stale, ...exclude })], { idleMs: 800, now }), [], JSON.stringify(exclude));
+    }
+  }
 });
 
 test('suspendable: a live background shell blocks even an explicit suspendPending', () => {
@@ -3442,15 +3462,31 @@ test('reconcileSuspend: fires a pending suspend once idle even with the timer di
   assert.deepEqual(ids, ['p1']);
 });
 
-test('reconcileSuspend: skips a session with a live background shell, pending or on the timer', async () => {
-  const now = 100 * 60 * 60 * 1000;
-  const sm = smForReconcile([{ sessionId: 'bg' }, { sessionId: 'bg2', suspendPending: true }]);
-  const sessions = [
-    { sessionId: 'bg', tmux: 'cc_bg', status: 'idle', lastActivity: now - 5 * 60 * 60 * 1000, hasBackgroundShell: true },
-    { sessionId: 'bg2', tmux: 'cc_bg2', status: 'idle', lastActivity: now, hasBackgroundShell: true },
-  ];
-  const ids = await sm.reconcileSuspend(sessions, { suspendIdleHours: 4 });
-  assert.deepEqual(ids, []);
+test('reconcileSuspend: detaches stalled shells through the resumable suspend path', async () => {
+  const names = ['stalled', 'idle', 'active', 'unknown', 'attached', 'prompt', 'blocked', 'stalePane'];
+  const sm = smForReconcile(names.map((sessionId) => ({ sessionId })), ['cc_attached']);
+  const probed = [];
+  sm._stalledShellActivity = async ({ sessionId }) => {
+    probed.push(sessionId);
+    if (sessionId === 'active') return Date.now();
+    if (sessionId === 'unknown') return null;
+    return 1;
+  };
+  const sessions = names.map((sessionId) => ({
+    sessionId,
+    tmux: sessionId === 'stalePane' ? 'cc_previous' : `cc_${sessionId}`,
+    status: sessionId === 'prompt' ? 'needs-you' : sessionId === 'idle' ? 'idle' : 'working',
+    hasBackgroundShell: true,
+    lastActivity: 1,
+  }));
+  const ids = await sm.reconcileSuspend(sessions, { suspendIdleHours: 4 }, { isBlocked: (id) => id === 'blocked' });
+  assert.deepEqual(ids, ['stalled', 'idle']);
+  assert.deepEqual(sm.suspended, ids);
+  assert.deepEqual(probed, ['stalled', 'idle', 'active', 'unknown']);
+  for (const id of ids) {
+    assert.equal(typeof sm.entryFor(id).suspendedAt, 'number');
+    assert.equal(sm.entryFor(id).cwd, '/x');
+  }
 });
 
 test('syncNotesToContainer: docker cp -L notes for a live devcontainer session; no-op for local', async () => {

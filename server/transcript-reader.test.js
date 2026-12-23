@@ -3,8 +3,50 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listResumable, resolveResumeDir, scanLine, findTranscript, launchCwd, recentCwds, subAgentsFrom, subagentDetail, analyze, analyzeLines, usageSince } from './transcript-reader.js';
+import { listResumable, resolveResumeDir, scanLine, findTranscript, launchCwd, recentCwds, subAgentsFrom, subagentDetail, analyze, analyzeLines, usageSince, backgroundShellActivity } from './transcript-reader.js';
 import { costUsd } from './pricing.js';
+
+test('background shell activity uses the newest transcript or shell write and requires settled foreground tools', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-shell-activity-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sessionId = path.basename(root);
+  const projectsDir = path.join(root, 'projects');
+  const bucket = '-example';
+  const transcript = path.join(projectsDir, bucket, `${sessionId}.jsonl`);
+  const shellLog = path.join(root, `claude-${process.getuid()}`, bucket, sessionId, 'tasks', 'b123.output');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.mkdirSync(path.dirname(shellLog), { recursive: true });
+  const then = new Date('2026-10-01T00:00:00Z');
+  const now = new Date('2026-10-01T01:00:00Z');
+  const append = (entry) => fs.appendFileSync(transcript, JSON.stringify({ timestamp: then, ...entry }) + '\n');
+  const assistantCall = (id) => append({
+    type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', id }] },
+  });
+  const activity = (count = 1, launchedAt = +then) =>
+    backgroundShellActivity(sessionId, count, launchedAt, { projectsDir, tempRoots: [root] });
+  assistantCall('original');
+  append({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'original' }] },
+    toolUseResult: { backgroundTaskId: 'b123', backgroundOutputPath: shellLog, timedOutAfterMs: 120000 },
+  });
+  fs.utimesSync(transcript, then, then);
+  assert.equal(await activity(), null, 'unknown output path');
+  fs.writeFileSync(shellLog, '');
+  fs.utimesSync(shellLog, then, then);
+  assert.equal(await activity(), +then);
+  assert.equal(await activity(2), null, 'only one shell log observed');
+  assert.equal(await activity(1, +then + 1), null, 'previous launch');
+  fs.appendFileSync(shellLog, 'still producing output\n');
+  fs.utimesSync(shellLog, now, now);
+  assert.equal(await activity(), +now);
+  fs.utimesSync(shellLog, then, then);
+  append({ type: 'progress' });
+  fs.utimesSync(transcript, now, now);
+  assert.equal(await activity(), +now, 'transcript growth even with an old record timestamp');
+  assistantCall('in-flight');
+  assert.equal(await activity(), null);
+});
 
 const flat = (model, { input = 0, output = 0, cacheWrite5m = 0, cacheWrite1h = 0, cacheRead = 0 }) =>
   costUsd({ [model]: { input, output, cacheWrite5m, cacheWrite1h, cacheRead } });

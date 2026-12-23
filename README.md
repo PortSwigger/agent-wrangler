@@ -485,12 +485,13 @@ place and re-attaches — the conversation is restored from the transcript).
   timer entirely). The value is re-read live — no restart needed.
 - **Manual:** right-click a session → **Suspend**, or **snooze** it for ≥ 1 hour
   (a snooze that long also frees its RAM; a shorter snooze just hides it).
-- **Never auto-suspended:** a session that is working, awaiting you, has a terminal attached, or
-  is running a foreground command.
-- **Caveat:** a *detached background* process (e.g. a `run_in_background` dev server)
-  under an otherwise-idle session is killed when the timer fires. If you rely on one,
-  set `suspendIdleHours: 0`, keep a terminal attached, or don't leave it idle that
-  long. (Foreground commands are safe — they read as working.)
+- **Stalled background shells:** local Claude Code sessions with only background
+  shells outstanding can also suspend, even during a turn. The transcript and
+  shell output must both be quiet for the configured threshold. Suspension stops
+  those processes. Resume restores the conversation from its transcript.
+- **Protected:** sessions awaiting you, attached terminals, and foreground
+  commands. Background jobs are also protected when Wrangler cannot verify their
+  output activity.
 
 After a reboot every session is dormant; nothing is bulk-resumed — bring back the
 ones you want with a single click.
