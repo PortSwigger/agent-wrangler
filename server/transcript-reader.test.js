@@ -709,6 +709,57 @@ test('analyzeLines reports the model from the latest assistant turn', () => {
   assert.equal(analyzeLines(lines).currentModel, 'claude-opus-4-8');
 });
 
+const apiRequest = (params, extra = {}) => JSON.stringify({ type: 'api-request', querySource: 'repl_main_thread', timestamp: '2026-01-02T00:00:00Z', params, ...extra });
+
+test('analyzeLines reports the model and effort of the latest main-thread request before its reply', () => {
+  const lines = [
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-4-8', content: [] } }),
+    apiRequest({ model: 'claude-sonnet-4', output_config: { effort: 'high' } }),
+  ];
+  const r = analyzeLines(lines);
+  assert.equal(r.currentModel, 'claude-sonnet-4');
+  assert.equal(r.currentEffort, 'high');
+});
+
+test('analyzeLines clears the effort when the latest request sends none', () => {
+  const lines = [
+    apiRequest({ model: 'claude-opus-4-8', output_config: { effort: 'max' } }),
+    apiRequest({ model: 'claude-haiku-4-5' }),
+  ];
+  const r = analyzeLines(lines);
+  assert.equal(r.currentModel, 'claude-haiku-4-5');
+  assert.equal(r.currentEffort, null);
+});
+
+test('analyzeLines ignores sub-agent, sidechain and fork-inherited requests for the live model and effort', () => {
+  const lines = [
+    apiRequest({ model: 'claude-opus-4-8', output_config: { effort: 'low' } }, { timestamp: '2026-01-01T00:00:00Z' }),
+    apiRequest({ model: 'claude-sonnet-4', output_config: { effort: 'xhigh' } }),
+    apiRequest({ model: 'claude-haiku-4-5', output_config: { effort: 'low' } }, { querySource: 'agent:builtin:Explore' }),
+    apiRequest({ model: 'claude-haiku-4-5', output_config: { effort: 'low' } }, { isSidechain: true }),
+  ];
+  const r = analyzeLines(lines, { since: Date.parse('2026-01-01T12:00:00Z') });
+  assert.equal(r.currentModel, 'claude-sonnet-4');
+  assert.equal(r.currentEffort, 'xhigh');
+  const inheritedOnly = analyzeLines(lines.slice(0, 1), { since: Date.parse('2026-01-01T12:00:00Z') });
+  assert.equal(inheritedOnly.currentModel, null);
+  assert.equal(inheritedOnly.currentEffort, null);
+});
+
+test('analyzeLines takes the model a /model switch confirms before the next request', () => {
+  const stdout = (text) => JSON.stringify({ type: 'user', message: { role: 'user', content: `<local-command-stdout>${text}</local-command-stdout>` } });
+  const lines = [
+    apiRequest({ model: 'claude-opus-4-8', output_config: { effort: 'medium' } }),
+    JSON.stringify({ type: 'user', message: { role: 'user', content: '<command-name>/model</command-name>' } }),
+    stdout('Set model to `Sonnet 4.6` and saved as your default for new sessions\u001b[2m\u001b[22m'),
+  ];
+  const r = analyzeLines(lines);
+  assert.equal(r.currentModel, 'claude-sonnet-4-6');
+  assert.equal(r.currentEffort, 'medium');
+  assert.equal(analyzeLines([...lines, stdout('Set model to `Default (recommended)`')]).currentModel, 'claude-sonnet-4-6');
+  assert.equal(analyzeLines([...lines, stdout('Set model to `Haiku 4`')]).currentModel, 'claude-haiku-4');
+});
+
 // A sub-agent's own turns are billed too, so the session total must include them.
 // They're costed exactly like the parent (per-turn usage summed), from the SAME
 // source analyze already uses for each sub-agent's displayed usd — never the inline
