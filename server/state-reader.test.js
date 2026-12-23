@@ -344,6 +344,20 @@ test('buildGraph carries the launch effort onto board session nodes, null when a
   assert.equal(byId['noeff-sid'].effort, null);
 });
 
+test('buildGraph reports the observed effort as currentEffort, falling back to the launch effort', async () => {
+  const mgr = makeDormantManager([
+    { sessionId: 'live-eff-sid', agent: 'claude', cwd: '/nonexistent/live', intent: 'x', model: 'opus', effort: 'xhigh' },
+    { sessionId: 'launch-eff-sid', agent: 'claude', cwd: '/nonexistent/launch', intent: 'y', model: 'opus', effort: 'high' },
+    { sessionId: 'no-eff-sid', agent: 'claude', cwd: '/nonexistent/none', intent: 'z', model: 'opus' },
+  ]);
+  const graph = await buildGraph(mgr, async (sessionId) => (sessionId === 'live-eff-sid' ? { currentEffort: 'low' } : {}));
+  const byId = Object.fromEntries(graph.sessions.map((s) => [s.sessionId, s]));
+  assert.equal(byId['live-eff-sid'].currentEffort, 'low');
+  assert.equal(byId['live-eff-sid'].effort, 'xhigh');
+  assert.equal(byId['launch-eff-sid'].currentEffort, 'high');
+  assert.equal(byId['no-eff-sid'].currentEffort, null);
+});
+
 test('buildGraph carries the hosting extension of an off-board card onto its node, null for a board card', async () => {
   const mgr = makeDormantManager([
     { sessionId: 'hosted-sid', agent: 'claude', cwd: '/nonexistent/c', intent: 'x', offBoard: 'jobs' },

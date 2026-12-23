@@ -1654,6 +1654,13 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   was recorded, e.g. the agent's default or an adopted session). Resume and
   fork keep the original's. `dispatch.field`'s `update(el, ctx, graph)` always
   gets the cached `history`, even on a tick whose graph did not resend it.
+- **Graph `currentEffort` (2.10.0).** Board session nodes also carry
+  `currentEffort`, the effort the session is running at now. For Claude it is
+  the effort of the latest main-thread request, so it follows `/effort` and
+  `/model` as soon as the next request is sent, before its reply. With no
+  request seen it is the launch `effort` (`null` when neither is known). The
+  model behind `modelPill` is read from the same requests, and a `/model`
+  switch updates it at once.
 - **`dispatch.field` is the first slot that shapes a CORE form.** Three anchor
   hosts (`top`/`model`/`advanced`) inside `#m-dispatch-fields`, and `at` is
   REQUIRED at register — unlike a panel chip a form has no sensible default

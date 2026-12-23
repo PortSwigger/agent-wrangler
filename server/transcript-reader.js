@@ -316,7 +316,7 @@ export async function activityInRange(sessionId, startMs, endMs, projectsDir = P
 }
 
 function emptyState(transcript, since = 0) {
-  return { transcript, since, offset: 0, totals: {}, subAgentTotals: {}, advisorTotals: {}, subAdvisorTotals: {}, subAgents: [], legacyAgents: new Map(), subFiles: new Map(), leftover: '', lastActivity: 0, summary: null, aiTitle: null, currentModel: null, seenUsageIds: new Set(), apiError: false, apiErrorText: null,
+  return { transcript, since, offset: 0, totals: {}, subAgentTotals: {}, advisorTotals: {}, subAdvisorTotals: {}, subAgents: [], legacyAgents: new Map(), subFiles: new Map(), leftover: '', lastActivity: 0, summary: null, aiTitle: null, currentModel: null, currentEffort: null, seenUsageIds: new Set(), apiError: false, apiErrorText: null,
     pendingTools: new Map(), backgroundShells: new Map(), completedShells: new Set() };
 }
 
@@ -415,6 +415,27 @@ function addUsageSplit(totals, advisorTotals, model, usage) {
   }
 }
 
+const MODEL_COMMAND_RE = /<local-command-stdout>Set model to `(Fable|Opus|Sonnet|Haiku) (\d+)(?:\.(\d+))?`/i;
+
+// Claude writes each request's params as an `api-request` record, so the model and
+// effort a /model or /effort switch picked show before the reply that uses them;
+// the /model confirmation names the model earlier still, by its display name.
+function scanLiveModel(entry, state) {
+  if (entry.type === 'api-request') {
+    const params = entry.params;
+    if (!params || typeof params !== 'object') return;
+    if (typeof entry.querySource === 'string' && entry.querySource.startsWith('agent:')) return;
+    if (typeof params.model === 'string' && params.model && !params.model.startsWith('<')) state.currentModel = params.model;
+    const effort = params.output_config?.effort;
+    state.currentEffort = typeof effort === 'string' && effort ? effort : null;
+    return;
+  }
+  const content = entry.type === 'user' ? entry.message?.content : null;
+  if (typeof content !== 'string' || !content.includes('<local-command-stdout>Set model to')) return;
+  const m = MODEL_COMMAND_RE.exec(content);
+  if (m) state.currentModel = `claude-${m[1].toLowerCase()}-${m[2]}${m[3] ? `-${m[3]}` : ''}`;
+}
+
 export function scanLine(line, state) {
   if (!line.trim()) return;
   let entry;
@@ -443,6 +464,7 @@ export function scanLine(line, state) {
   // that summary resolving.
   const inherited = state.since > 0 && entry.timestamp && Date.parse(entry.timestamp) < state.since;
   if (state.pendingTools && !entry.isSidechain) scanBackgroundShells(entry, state);
+  if (!inherited && !entry.isSidechain) scanLiveModel(entry, state);
   const msg = entry.message;
   if (!msg) return;
   if (!inherited && !entry.isSidechain && !entry.isApiErrorMessage && msg.role === 'assistant' && typeof msg.model === 'string' && msg.model && !msg.model.startsWith('<')) {
@@ -959,6 +981,7 @@ function summarise(state) {
     summary: state.summary || null,
     aiTitle: state.aiTitle || null,
     currentModel: state.currentModel || null,
+    currentEffort: state.currentEffort || null,
     lastTurn: state.lastTurn ?? null,
     apiError: Boolean(state.apiError),
     apiErrorText: state.apiErrorText || null,

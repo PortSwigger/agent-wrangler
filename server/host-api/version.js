@@ -690,7 +690,11 @@ import semver from 'semver';
 // and waits for its next turn. `host.mail.list` rows carry `type` too. An older
 // server ignores the option and delivers info mail as action mail, so a manifest
 // that relies on the hold declares `^2.9.0`.
-export const HOST_API_VERSION = '2.9.0';
+// 2.10.0 adds `currentEffort` on board session nodes: the effort of the session's
+// latest main-thread request (Claude), else its launch `effort`. An older server
+// leaves it unset, so a board half reading it falls back to `effort` or declares
+// `^2.10.0`.
+export const HOST_API_VERSION = '2.10.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';

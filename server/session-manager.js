@@ -1359,7 +1359,7 @@ export class SessionManager {
       enr = await withLocationReads(rt).analyze({ entry: { ...entry, suspendedAt: undefined }, liveSid: entry.liveSessionId || sessionId });
     } catch { return null; }
     if (!enr || typeof enr !== 'object') return null;
-    const keep = ['usd', 'subAgentUsd', 'advisorUsd', 'tokens', 'lastActivity', 'summary', 'aiTitle', 'currentModel', 'contextPercent', 'hasTranscript'];
+    const keep = ['usd', 'subAgentUsd', 'advisorUsd', 'tokens', 'lastActivity', 'summary', 'aiTitle', 'currentModel', 'currentEffort', 'contextPercent', 'hasTranscript'];
     return Object.fromEntries(keep.filter((k) => enr[k] !== undefined).map((k) => [k, enr[k]]));
   }
 

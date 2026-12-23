@@ -19,7 +19,7 @@ export const SESSION_VIEW_DROPPED = [
 export const SESSION_VIEW_FIELDS = [
   'id', 'type', 'sessionId', 'label', 'agent', 'status', 'rawStatus', 'hasBackgroundShell',
   'waitingFor', 'waitingReason', 'kind', 'cwd', 'branch', 'repoSlug', 'addDirs', 'intent',
-  'createdAt', 'updatedAt', 'lastActivity', 'model', 'effort', 'permissionMode', 'modelPill',
+  'createdAt', 'updatedAt', 'lastActivity', 'model', 'effort', 'currentEffort', 'permissionMode', 'modelPill',
   'autoCompactTokens', 'modelContextWindow', 'snooze', 'runtime', 'workflow', 'parentSession',
   'spawnedBy', 'autoFixPrChecks', 'autoMergeOnPass', 'childFullView', 'offBoard', 'links',
   'worktree', 'tasks', 'tty', 'managed', 'restarting', 'tmux', 'dormant', 'exitOutput', 'usd',
