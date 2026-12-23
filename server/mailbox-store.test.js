@@ -702,7 +702,7 @@ test('mail saved before types existed loads as action mail', () => {
   assert.equal(store.promptPending('rcpt'), true);
 });
 
-test('takeDueSettles: hold keeps an info-only window due without writing the store', () => {
+test('takeDueSettles: a held info-only window stays due without writing the store', () => {
   const store = new MailboxStore(tmpFile());
   store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
   let saves = 0;
@@ -710,18 +710,35 @@ test('takeDueSettles: hold keeps an info-only window due without writing the sto
   store._save = () => { saves += 1; save(); };
   const holds = [];
   for (let now = SETTLE_MS; now < 5 * SETTLE_MS; now += 2000) {
-    assert.deepEqual(store.takeDueSettles(now, (to) => { holds.push(to); return true; }), []);
+    assert.deepEqual(store.takeDueSettles(now, (to) => { holds.push(to); return 'hold'; }), []);
   }
   assert.equal(saves, 0);
   assert.ok(holds.length > 1);
-  assert.deepEqual(store.takeDueSettles(5 * SETTLE_MS, () => false), ['rcpt']);
+  assert.deepEqual(store.takeDueSettles(5 * SETTLE_MS, () => undefined), ['rcpt']);
+});
+
+test('takeDueSettles: an info-only window the gate releases is taken before its deadline', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
+  assert.deepEqual(store.takeDueSettles(2000, () => undefined), []);
+  assert.deepEqual(store.takeDueSettles(2000, () => 'now'), ['rcpt']);
+});
+
+test('takeDueSettles: action mail keeps its settle window even when the gate would release info', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
+  store.append('rcpt', { from: 'a', body: 'act' }, 1);
+  const asked = [];
+  assert.deepEqual(store.takeDueSettles(2000, (to) => { asked.push(to); return 'now'; }), []);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => 'now'), ['rcpt']);
 });
 
 test('takeDueSettles: hold never applies while action mail is waiting for its prompt', () => {
   const store = new MailboxStore(tmpFile());
   store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
   store.append('rcpt', { from: 'a', body: 'act' }, 1);
-  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => true), ['rcpt']);
+  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => 'hold'), ['rcpt']);
 });
 
 test('promptPending: action mail already announced does not need announcing again', () => {
@@ -740,10 +757,10 @@ test('promptPending: action mail already announced does not need announcing agai
 test('append: action mail joining a window held for info gets a fresh settle window', () => {
   const store = new MailboxStore(tmpFile());
   store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
-  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => true), []);
+  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => 'hold'), []);
   store.append('rcpt', { from: 'a', body: 'act' }, 15_000);
-  assert.deepEqual(store.takeDueSettles(15_000 + SETTLE_MS - 1, () => true), []);
-  assert.deepEqual(store.takeDueSettles(15_000 + SETTLE_MS, () => true), ['rcpt']);
+  assert.deepEqual(store.takeDueSettles(15_000 + SETTLE_MS - 1, () => 'hold'), []);
+  assert.deepEqual(store.takeDueSettles(15_000 + SETTLE_MS, () => 'hold'), ['rcpt']);
 });
 
 test('unreadInfo: info mail waiting for a turn never turns the pill amber', () => {

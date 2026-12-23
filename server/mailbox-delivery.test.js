@@ -147,8 +147,10 @@ test('the MCP-ready wait runs before a socket send', async () => {
   assert.ok(d.socketSent[0].pollsBefore > 2);
 });
 
+const WORKING_SOCKET = { socketPath: '/s/x.sock', keyPath: '/s/x.key', status: 'working' };
+
 test('info mail reaches a working Claude recipient over its socket', async () => {
-  const d = socketDeps({ agent: 'claude' });
+  const d = socketDeps({ agent: 'claude', socket: WORKING_SOCKET });
   d.infoOnly = true;
   d.statusFor = () => 'working';
   assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'live' });
@@ -165,11 +167,44 @@ test('info mail waits when a Claude recipient is idle', async () => {
 });
 
 test('info mail waits when the recipient goes idle before the socket send', async () => {
-  const d = socketDeps({ agent: 'claude' });
+  const d = socketDeps({ agent: 'claude', socket: WORKING_SOCKET });
   d.infoOnly = true;
   const statuses = ['working', 'idle'];
   d.statusFor = () => statuses.shift() ?? 'idle';
   assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for a turn' });
+  assert.deepEqual(d.socketSent, []);
+  assert.deepEqual(d.sent, []);
+});
+
+test('info mail waits when the board says working but the live Claude process is idle', async () => {
+  const d = socketDeps({ agent: 'claude', socket: { socketPath: '/s/x.sock', keyPath: '/s/x.key', status: 'idle' } });
+  d.infoOnly = true;
+  d.statusFor = () => 'working';
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for a turn' });
+  assert.deepEqual(d.socketSent, []);
+  assert.deepEqual(d.sent, []);
+  assert.deepEqual(d.socketLookups, ['LIVE1', 'LIVE1']);
+});
+
+test('info mail waits when the live Claude process goes idle before the socket send', async () => {
+  const d = socketDeps({ agent: 'claude' });
+  const statuses = ['working', 'idle'];
+  d.findSocket = () => ({ ...WORKING_SOCKET, status: statuses.shift() ?? 'idle' });
+  d.infoOnly = true;
+  d.statusFor = () => 'working';
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for a turn' });
+  assert.deepEqual(d.socketSent, []);
+});
+
+test('info mail to a relaunched recipient whose MCP is not ready is deferred without waiting', async () => {
+  const d = socketDeps({ agent: 'claude', socket: WORKING_SOCKET });
+  d.sessionManager.entryFor = () => ({ agent: 'claude', liveSessionId: 'LIVE1', relaunchedAt: Date.now() });
+  d.mcpSeenAt = () => 0;
+  d.infoOnly = true;
+  d.statusFor = () => 'working';
+  const started = Date.now();
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for MCP' });
+  assert.ok(Date.now() - started < 1000);
   assert.deepEqual(d.socketSent, []);
   assert.deepEqual(d.sent, []);
 });

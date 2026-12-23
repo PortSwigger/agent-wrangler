@@ -284,16 +284,19 @@ export class MailboxStore {
 
   // Durably mark due recipients in progress before delivery. A restart clears
   // this marker and reopens an immediate settle window for any unread mail.
-  // `hold(to)` leaves a due window untouched, still due, so it is offered again
-  // on every sweep without a store write until the hold lifts; the caller uses
-  // it to keep info mail back until its recipient is mid-turn.
-  takeDueSettles(now = Date.now(), hold = () => false) {
+  // `infoGate(to)` is asked about a window holding only info mail: 'hold' leaves
+  // it untouched, so it is offered again on every sweep without a store write;
+  // 'now' takes it at once, before its deadline, so info mail reaches a
+  // recipient on the first sweep that sees it mid-turn.
+  takeDueSettles(now = Date.now(), infoGate = () => undefined) {
     const due = [];
     let changed = false;
     for (const [to, box] of this.boxes) {
-      if (box.settleDeadline == null || box.settleDeadline > now || box.deliveryStartedAt != null) continue;
+      if (box.settleDeadline == null || box.deliveryStartedAt != null) continue;
       const hasUnread = box.messages.some((m) => m.state === 'unread');
-      if (hasUnread && !this._promptPending(box) && hold(to)) continue;
+      const gate = hasUnread && !this._promptPending(box) ? infoGate(to) : undefined;
+      if (gate === 'hold') continue;
+      if (gate !== 'now' && box.settleDeadline > now) continue;
       box.settleDeadline = null;
       if (hasUnread) {
         box.deliveryStartedAt = now;

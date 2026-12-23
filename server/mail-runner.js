@@ -67,19 +67,22 @@ export function createDeferralTracker({ log = defaultLog } = {}) {
 //
 // Info mail never starts a turn: a batch with no new action mail waits, unread
 // and still due, until its recipient's board status says it is mid-turn, and is
-// then delivered the way action mail reaches a working session. Without a
-// `statusFor` dep nothing is held.
+// then taken on that sweep, without waiting out its settle window, and delivered
+// the way action mail reaches a working session. Action recipients go first so a
+// slow info delivery never delays them. Without a `statusFor` dep nothing is held.
 export async function sweepDueSettles(deps, now = Date.now()) {
   const { mailStore, onError, deferrals } = deps;
   let notified = 0;
   const reopen = new Set();
-  const midTurn = (to) => deps.statusFor?.(to) === 'working';
-  const hold = (to) => {
-    if (!deps.statusFor) return false;
+  const infoGate = deps.statusFor ? (to) => {
     const entry = deps.sessionManager.entryFor(to);
-    return !!entry && !entry.archivedAt && !midTurn(to);
-  };
-  for (const to of mailStore.takeDueSettles(now, hold)) {
+    if (!entry || entry.archivedAt) return undefined;
+    return deps.statusFor(to) === 'working' ? 'now' : 'hold';
+  } : undefined;
+  const due = mailStore.takeDueSettles(now, infoGate)
+    .map((to) => ({ to, infoOnly: !!deps.statusFor && !mailStore.promptPending(to) }))
+    .sort((a, b) => a.infoOnly - b.infoOnly);
+  for (const { to, infoOnly } of due) {
     try {
       const pending = mailStore.unreadMessages(to);
       if (!pending.length) {
@@ -87,7 +90,6 @@ export async function sweepDueSettles(deps, now = Date.now()) {
         deferrals?.resolved(to);
         continue;
       }
-      const infoOnly = !!deps.statusFor && !mailStore.promptPending(to);
       const mode = await deliverMailNotification(to, composeMailNotification(pending), infoOnly ? { ...deps, infoOnly: true } : deps);
       if (mode.mode === 'skip') {
         mailStore.markUndeliverable(to);

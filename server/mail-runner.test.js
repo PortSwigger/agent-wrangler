@@ -642,12 +642,54 @@ test('held info mail survives a restart and is delivered at the next turn', asyn
   assert.equal(d.mailStore.list('CARD1')[0].state, 'unread');
 });
 
-test('info mail to a working recipient goes out at the settle deadline like action mail', async () => {
+test('info mail to a working recipient goes out on the first sweep that sees it', async () => {
   const store = new MailboxStore(tmpFile());
   store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
   const d = typedDeps({ store, live: true, status: 'working' });
-  assert.equal(await sweepDueSettles(d, SETTLE_MS), 1);
+  assert.equal(await sweepDueSettles(d, 2000), 1);
   assert.equal(d.calls[0].requireWorking, true);
+});
+
+test('info mail sent while idle reaches a recipient that works only briefly before its settle deadline', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store, live: true });
+  assert.equal(await sweepDueSettles(d, 0), 0);
+  d.status = 'working';
+  assert.equal(await sweepDueSettles(d, 2000), 1);
+  d.status = 'idle';
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 0);
+  assert.equal(d.sent.length, 1);
+});
+
+function twoRecipientDeps(store, entries) {
+  const live = { CARD1: { tmux: 'cc_one', socket: '/s' }, CARD2: { tmux: 'cc_two', socket: '/s' } };
+  const d = deps({ mailStore: store, live, entries });
+  d.statusFor = () => 'working';
+  return d;
+}
+
+test('action recipients are notified before info-only ones in the same sweep', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD2', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  store.append('CARD1', { from: 'sess_b', body: 'do this' }, 0);
+  const d = twoRecipientDeps(store, { CARD1: {}, CARD2: {} });
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 2);
+  assert.deepEqual(d.sent.map((s) => s.name), ['cc_one', 'cc_two']);
+});
+
+test('info mail to a relaunched recipient waiting on MCP never holds up action mail to another', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD2', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  store.append('CARD1', { from: 'sess_b', body: 'do this' }, 0);
+  const d = twoRecipientDeps(store, { CARD1: {}, CARD2: { relaunchedAt: Date.now() } });
+  d.mcpSeenAt = (id) => (id === 'CARD2' ? 0 : Date.now());
+  const started = Date.now();
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 1);
+  assert.ok(Date.now() - started < 1000);
+  assert.deepEqual(d.sent.map((s) => s.name), ['cc_one']);
+  assert.equal(store.list('CARD2')[0].state, 'unread');
+  assert.equal(store.boxes.get('CARD2').lastNotifiedAt, null);
 });
 
 test('a pane that refuses info mail leaves it unread and keeps waiting for the turn', async () => {

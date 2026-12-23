@@ -12,7 +12,9 @@ import { findClaudeSocket as defaultFindSocket, sendToClaudeSocket as defaultSen
 // gated live path on the next sweep, so it never pastes into a booting pane or
 // over a draft. With `deps.infoOnly` the batch holds only info mail: it is
 // delivered to a session that is mid-turn and otherwise deferred, never waking
-// a dormant session or starting a turn on an idle one.
+// a dormant session or starting a turn on an idle one. It never waits for a
+// relaunched session's MCP, and a Claude socket send needs the live process's
+// own status file, read just before sending, to agree it is mid-turn.
 export async function deliverMailNotification(to, text, deps) {
   notePrompt(text, 'mail');
   const { tmuxFor, socketFor, sessionManager, paneDeferral } = deps;
@@ -26,6 +28,13 @@ export async function deliverMailNotification(to, text, deps) {
   if (deps.infoOnly && (!target || deps.statusFor?.(to) !== 'working')) {
     return { mode: 'deferred', reason: 'info mail waits for a turn' };
   }
+  const mcpPending = () => {
+    const relaunchedAt = entry.relaunchedAt;
+    const relaunchAge = Date.now() - relaunchedAt;
+    return typeof relaunchedAt === 'number' && relaunchAge >= 0 && relaunchAge <= mcpReadyTimeoutMs
+      && mcpSeenAt(to) <= relaunchedAt;
+  };
+  if (deps.infoOnly && mcpPending()) return { mode: 'deferred', reason: 'info mail waits for MCP' };
   if (!target) {
     if (!deps.wakesDormant?.()) return { mode: 'deferred', reason: 'no tmux target' };
     if (entry.snooze) return { mode: 'deferred', reason: 'snoozed, not waking' };
@@ -33,12 +42,7 @@ export async function deliverMailNotification(to, text, deps) {
   }
 
   const beforeSend = async () => {
-    const relaunchedAt = entry.relaunchedAt;
-    const relaunchAge = Date.now() - relaunchedAt;
-    if (typeof relaunchedAt === 'number' && relaunchAge >= 0 && relaunchAge <= mcpReadyTimeoutMs
-      && mcpSeenAt(to) <= relaunchedAt) {
-      await waitForMcpReady(to, relaunchedAt, mcpSeenAt, mcpReadyTimeoutMs, mcpReadyPollMs);
-    }
+    if (mcpPending()) await waitForMcpReady(to, entry.relaunchedAt, mcpSeenAt, mcpReadyTimeoutMs, mcpReadyPollMs);
   };
   let reason = null;
   const onDefer = (r) => { reason = r; };
@@ -123,7 +127,8 @@ async function liveTransport(id, entry, tmux, text, socket, paneDeferral, before
     if (target) {
       try {
         if (await beforeSend() === false) return 'skip';
-        if (deps.infoOnly && deps.statusFor?.(id) !== 'working') {
+        if (deps.infoOnly && (deps.statusFor?.(id) !== 'working'
+          || (deps.findSocket ?? defaultFindSocket)(entry.liveSessionId || id)?.status !== 'working')) {
           onDefer?.('info mail waits for a turn');
           return 'deferred';
         }
