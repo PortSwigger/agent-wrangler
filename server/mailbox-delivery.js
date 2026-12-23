@@ -123,6 +123,10 @@ async function liveTransport(id, entry, tmux, text, socket, paneDeferral, before
     if (target) {
       try {
         if (await beforeSend() === false) return 'skip';
+        if (deps.infoOnly && deps.statusFor?.(id) !== 'working') {
+          onDefer?.('info mail waits for a turn');
+          return 'deferred';
+        }
         // Claude suppresses identical peer content even after a successful
         // socket write. Give each notification fresh content, including when
         // successive batches have the same unread count. Keep pane text intact.

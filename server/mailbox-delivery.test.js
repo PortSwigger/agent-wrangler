@@ -147,6 +147,42 @@ test('the MCP-ready wait runs before a socket send', async () => {
   assert.ok(d.socketSent[0].pollsBefore > 2);
 });
 
+test('info mail reaches a working Claude recipient over its socket', async () => {
+  const d = socketDeps({ agent: 'claude' });
+  d.infoOnly = true;
+  d.statusFor = () => 'working';
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'live' });
+  assert.equal(d.socketSent.length, 1);
+});
+
+test('info mail waits when a Claude recipient is idle', async () => {
+  const d = socketDeps({ agent: 'claude' });
+  d.infoOnly = true;
+  d.statusFor = () => 'idle';
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for a turn' });
+  assert.deepEqual(d.socketSent, []);
+  assert.deepEqual(d.sent, []);
+});
+
+test('info mail waits when the recipient goes idle before the socket send', async () => {
+  const d = socketDeps({ agent: 'claude' });
+  d.infoOnly = true;
+  const statuses = ['working', 'idle'];
+  d.statusFor = () => statuses.shift() ?? 'idle';
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for a turn' });
+  assert.deepEqual(d.socketSent, []);
+  assert.deepEqual(d.sent, []);
+});
+
+test('info mail never wakes a dormant recipient', async () => {
+  const d = deps({ entries: { CARD1: {} } });
+  d.infoOnly = true;
+  d.wakesDormant = () => true;
+  d.statusFor = () => 'idle';
+  assert.deepEqual(await deliverMailNotification('CARD1', 'fyi', d), { mode: 'deferred', reason: 'info mail waits for a turn' });
+  assert.equal(d.resumed.length, 0);
+});
+
 test('a snoozed or archived recipient never reaches the socket', async () => {
   const d = socketDeps({ agent: 'claude' });
   d.sessionManager.entryFor = () => ({ agent: 'claude', archivedAt: 1 });

@@ -263,7 +263,8 @@ fallback waits for a clear composer and no dialog; Codex can receive a notice du
 while Claude's terminal fallback waits until idle. A notice held for two minutes shows a
 **Status notice waiting** tag on the card. Dormant subscribers wake with the notice only when
 **Let mail and status notices wake dormant sessions** is enabled (off by default). With it off,
-dormant status notices are skipped, not saved for later delivery; mail remains unread. This
+dormant status notices are skipped, not saved for later delivery; mail remains unread. Mail
+sent with `type: "info"` never wakes a dormant session, even with the setting on. This
 setting does not affect live delivery. Snoozed and archived subscribers receive nothing;
 notices skipped during snooze are discarded rather than delivered when the snooze ends.
 Subscriptions survive resume, are not inherited by forks, and end when the child exits, the
