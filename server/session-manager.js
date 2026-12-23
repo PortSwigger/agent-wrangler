@@ -5,7 +5,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { discoverClaudeSessions, tmuxesForSession, codexUpdateState } from './tmux-scraper.js';
+import { discoverClaudeSessions, tmuxesForSession, codexUpdateState, capturePane, classifyPane, claudeBackgroundShellCount } from './tmux-scraper.js';
+import { liveState as claudeLiveState } from './claude-paths.js';
 import { buildInnerCommand, withCleanClaudeEnv, shellQuote } from './agents/claude.js';
 import { adapterFor, adapterForTmux, agentError, isOwnedTmux, discoveryFloor, supportsRemoteControl, supportsDisallowedTools } from './agents/index.js';
 import { runtimeFor, findRuntime, relaunchRefusal, runtimeAgentError, takesStatusEvents, DEFAULT_RUNTIME } from './runtimes/index.js';
@@ -14,7 +15,7 @@ import { hasLocation, atLocation, sameLocation, checkRef, openLocation, withLoca
 import { checkLocationBranch, renameLocationBranchText } from './locations/repos.js';
 import { containerIdFor, launchDirDest } from './runtimes/devcontainer.js';
 import { createWorktree, slugFromIntent, renameBranch, WorktreeError, gitDirs, repoRootOf, isValidBranchName, sanitizeBranch } from './worktree.js';
-import { launchCwd, findTranscript } from './transcript-reader.js';
+import { launchCwd, findTranscript, backgroundShellActivity } from './transcript-reader.js';
 import { DATA_DIR } from './data-dir.js';
 import { MEMORY_DIR } from './extensions/builtin/task-memory/memory-store.js';
 import { paneCommand } from './launch-script.js';
@@ -216,28 +217,26 @@ export function lastActiveAt(c) {
   return stamps.length ? Math.max(...stamps) : null;
 }
 
-// Pure decision: which live (managed) sessions to tear down. A candidate is
-// { sessionId, managed, attached, status, hasBackgroundShell, suspendPending,
-// lastActivity, hasTranscript, relaunchedAt, createdAt }. Rules: only managed (has a live tmux to
-// kill); never while a client is attached; only when idle (never working/needs-you
-// — killing those loses work or the human's place); never with a live background
-// shell (the pane kill leaves no transcript trace of the kill, which is what
-// produces the "No completion record was found" noise on the next resume —
-// automatic suspend has no human present to choose "kill jobs first", so it just
-// waits). Then EITHER an explicit suspend is pending (fire as soon as idle — a
-// human's own decision, so lastActiveAt's floor deliberately does NOT gate it),
-// OR it has been idle for >= idleMs since lastActiveAt (timer; skipped when
-// idleMs is null).
+// The timer can also suspend a session with background shells once the adapter
+// confirms there are no foreground tools and all observed activity is stale.
 export function suspendableSessions(candidates, { idleMs, now }) {
   return candidates.filter((c) => {
-    if (!c.managed || c.attached || c.status !== 'idle' || c.hasBackgroundShell) return false;
-    if (c.suspendPending) return true;
+    if (!c.managed || c.attached || c.blocked) return false;
+    if (c.status !== 'idle' && !(c.status === 'working' && c.hasBackgroundShell)) return false;
+    if (c.suspendPending && !c.hasBackgroundShell) return true;
+    if (c.hasBackgroundShell && !Number.isFinite(c.backgroundActivityAt)) return false;
     if (c.hasTranscript && c.lastActivity == null) return false;
-    const since = lastActiveAt(c);
+    const since = suspendActivityAt(c);
     const limit = c.idleMs === undefined ? idleMs : c.idleMs;
     if (limit == null || since == null) return false;
     return (now - since) >= limit;
   });
+}
+
+function suspendActivityAt(c) {
+  return lastActiveAt(c.hasBackgroundShell
+    ? { ...c, lastActivity: Math.max(c.lastActivity ?? 0, c.backgroundActivityAt) }
+    : c);
 }
 
 // Pure: the mapping entry for a forked session. Inherits the parent's intent,
@@ -1327,7 +1326,7 @@ export class SessionManager {
   // deferred-suspend flag. Reuses killForSession, so it's orphan-proof in the
   // resume-fork case. resume() rebuilds the entry fresh, so it naturally drops
   // suspendedAt/suspendPending on wake.
-  async suspend(sessionId, { label, idleMs } = {}) {
+  async suspend(sessionId, { label, idleMs, stalled = false } = {}) {
     const entry = this.map.get(sessionId);
     if (!entry) return false;
     const tmux = entry.tmux;
@@ -1337,7 +1336,7 @@ export class SessionManager {
     // belongs on the line — reading "suspended" with no idle span leaves you unable
     // to tell an 8h timer from a deliberate one. Taken as a parameter rather than
     // recomputed here: lastActivity lives on the graph, which the manager doesn't own.
-    log(`[session] suspended ${sessionId} (tmux ${tmux || 'none'}) — idle ${idleMs == null ? 'unknown' : humanDuration(idleMs)}`);
+    log(`[session] suspended ${sessionId} (tmux ${tmux || 'none'}) — ${stalled ? 'stalled turn' : 'idle'} ${idleMs == null ? 'unknown' : humanDuration(idleMs)}`);
     entry.suspendedAt = Date.now();
     delete entry.suspendPending;
     // Snapshot the board label so the dormant card keeps the name the user saw
@@ -2286,46 +2285,59 @@ export class SessionManager {
     return archived;
   }
 
-  // Reclaim RAM from idle/snoozed sessions: given the freshly-built graph's
-  // sessions (the source of live status + lastActivity, which the manager doesn't
-  // own) and this install's config, tear down the tmux of each suspendable session
-  // (idle past the threshold, or an explicit pending suspend that's now idle),
-  // never touching working/needs-you or an attached terminal. Mirrors
-  // reconcileExitedSessions: does the work, returns the affected ids. Graph data is
-  // passed in as plain values, so the manager gains no graph/state-reader coupling.
-  async reconcileSuspend(graphSessions = [], config = {}) {
+  async reconcileSuspend(graphSessions = [], config = {}, { isBlocked = () => false } = {}) {
     if (!suspendEnabled(config)) return [];
     const idleMs = suspendIdleMs(config);
     const attached = await this.attachedSessions();
-    const candidates = graphSessions.map((s) => ({
-      sessionId: s.sessionId,
-      managed: Boolean(s.tmux),
-      attached: s.tmux ? attached.has(s.tmux) : false,
-      status: s.status,
-      hasBackgroundShell: Boolean(s.hasBackgroundShell),
-      suspendPending: Boolean(this.map.get(s.sessionId)?.suspendPending),
-      lastActivity: s.lastActivity,
-      hasTranscript: Boolean(s.hasTranscript),
-      // Manager-owned, read off the entry exactly as suspendPending is above — so
-      // the relaunch floor costs no graph/state-reader coupling.
-      relaunchedAt: this.map.get(s.sessionId)?.relaunchedAt,
-      createdAt: this.map.get(s.sessionId)?.createdAt,
-      ...this._locationIdle(s.sessionId, idleMs),
-      label: s.label,
-    }));
-    const now = Date.now();
-    const toSuspend = suspendableSessions(candidates, { idleMs, now });
-    for (const c of toSuspend) {
-      // The SAME clock the decision used, or the log reports the conversation's
-      // age instead of the span that actually triggered the teardown — which is
-      // how "idle 16h59m" came to be logged 46s after a relaunch.
-      const since = lastActiveAt(c);
-      await this.suspend(c.sessionId, {
-        label: c.label,
+    const suspended = [];
+    for (const s of graphSessions) {
+      const entry = this.map.get(s.sessionId);
+      if (!entry || !s.tmux || this.isResuming(s.sessionId)) continue;
+      const candidate = {
+        ...s,
+        managed: true,
+        attached: attached.has(s.tmux),
+        blocked: Boolean(s.waitingFor),
+        suspendPending: Boolean(entry.suspendPending),
+        relaunchedAt: entry.relaunchedAt,
+        createdAt: entry.createdAt,
+        ...this._locationIdle(s.sessionId, idleMs),
+        // Screen out fresh or otherwise ineligible sessions before probing files.
+        backgroundActivityAt: s.lastActivity,
+      };
+      if (!suspendableSessions([candidate], { idleMs, now: Date.now() }).length || isBlocked(s.sessionId)) continue;
+      if (s.hasBackgroundShell) {
+        if (entry.tmux !== s.tmux) continue;
+        candidate.backgroundActivityAt = await this._stalledShellActivity(s, entry);
+        if (!Number.isFinite(candidate.backgroundActivityAt)) continue;
+        candidate.attached = (await this.attachedSessions()).has(s.tmux);
+        candidate.blocked = isBlocked(s.sessionId) || entry.tmux !== s.tmux;
+      }
+      const now = Date.now();
+      if (!suspendableSessions([candidate], { idleMs, now }).length
+        || this.map.get(s.sessionId) !== entry || this.isResuming(s.sessionId)) continue;
+      const since = suspendActivityAt(candidate);
+      if (await this.suspend(s.sessionId, {
+        label: s.label,
         idleMs: since == null ? undefined : now - since,
-      });
+        stalled: Boolean(s.hasBackgroundShell),
+      })) suspended.push(s.sessionId);
     }
-    return toSuspend.map((c) => c.sessionId);
+    return suspended;
+  }
+
+  async _stalledShellActivity(session, entry) {
+    if (session.agent !== 'claude' || (entry.runtime ?? DEFAULT_RUNTIME) !== DEFAULT_RUNTIME
+      || !Number.isInteger(session.pid) || session.subAgents?.some((s) => s.status === 'running')
+      || session.teammates?.length) return null;
+    const liveId = session.liveSessionId || session.sessionId;
+    const paneText = await capturePane(entry.paneId || session.tmux, 60, this.socketOf(session.tmux));
+    const count = claudeBackgroundShellCount(paneText);
+    if (!count || classifyPane(paneText, 'claude').status === 'needs-you') return null;
+    const activity = await backgroundShellActivity(liveId, count, entry.relaunchedAt ?? entry.createdAt ?? 0);
+    const live = claudeLiveState(session.pid);
+    if (live?.liveSid !== liveId || live.waitingFor || !['idle', 'working'].includes(live.status)) return null;
+    return activity;
   }
 
   // { idleMs } for a location card whose runtime sets its own idle threshold.

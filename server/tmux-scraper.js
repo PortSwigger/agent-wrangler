@@ -566,6 +566,16 @@ export function hasBackgroundShell(paneText, agent = 'claude') {
   return pattern.test(recent);
 }
 
+export function claudeBackgroundShellCount(paneText) {
+  const lines = stripAnsi(paneText).trimEnd().split('\n');
+  const prompt = lines.findLastIndex((line) => /^\s*❯(?:\s|$)/.test(line));
+  if (prompt === -1 || lines[prompt].trim() !== '❯') return 0;
+  const footer = lines.slice(prompt + 1).join('\n').trim();
+  if (/·\s*\d+\s+(?:monitors?|MCP tasks?|background tasks?)\b/.test(footer)) return 0;
+  const match = footer.match(/·\s*(\d+)\s+shells?\s*(?:·|$)/m);
+  return match ? Number(match[1]) : 0;
+}
+
 // Claude Code's timed auto-mode safety check: a permission prompt that denies
 // itself when the countdown runs out ("⚠ Claude Code will automatically block
 // this request in 1:47, to avoid holding up an unattended session", or "in about

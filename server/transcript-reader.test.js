@@ -3,8 +3,108 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listResumable, resolveResumeDir, scanLine, findTranscript, launchCwd, recentCwds, subAgentsFrom, subagentDetail, analyze, analyzeLines, usageSince } from './transcript-reader.js';
+import { listResumable, resolveResumeDir, scanLine, findTranscript, launchCwd, recentCwds, subAgentsFrom, subagentDetail, analyze, analyzeLines, usageSince, backgroundShellActivity } from './transcript-reader.js';
 import { costUsd } from './pricing.js';
+
+test('background shell activity uses the newest transcript or shell write and requires settled foreground tools', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-shell-activity-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sessionId = path.basename(root);
+  const projectsDir = path.join(root, 'projects');
+  const bucket = '-example';
+  const transcript = path.join(projectsDir, bucket, `${sessionId}.jsonl`);
+  const shellLog = path.join(root, `claude-${process.getuid()}`, bucket, sessionId, 'tasks', 'b123.output');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.mkdirSync(path.dirname(shellLog), { recursive: true });
+  const then = new Date('2026-10-01T00:00:00Z');
+  const now = new Date('2026-10-01T01:00:00Z');
+  const append = (entry) => fs.appendFileSync(transcript, JSON.stringify({ timestamp: then, ...entry }) + '\n');
+  const assistantCall = (id) => append({
+    type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', id }] },
+  });
+  const activity = (count = 1, launchedAt = +then) =>
+    backgroundShellActivity(sessionId, count, launchedAt, { projectsDir, tempRoots: [root] });
+  assistantCall('original');
+  append({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'original' }] },
+    toolUseResult: { backgroundTaskId: 'b123', backgroundOutputPath: shellLog, timedOutAfterMs: 120000 },
+  });
+  fs.utimesSync(transcript, then, then);
+  assert.equal(await activity(), null, 'unknown output path');
+  fs.writeFileSync(shellLog, '');
+  fs.utimesSync(shellLog, then, then);
+  assert.equal(await activity(), +then);
+  assert.equal(await activity(2), null, 'only one shell log observed');
+  assert.equal(await activity(1, +then + 1), null, 'previous launch');
+  fs.appendFileSync(shellLog, 'still producing output\n');
+  fs.utimesSync(shellLog, now, now);
+  assert.equal(await activity(), +now);
+  fs.utimesSync(shellLog, then, then);
+  append({ type: 'progress' });
+  fs.utimesSync(transcript, now, now);
+  assert.equal(await activity(), +now, 'transcript growth even with an old record timestamp');
+  assistantCall('in-flight');
+  assert.equal(await activity(), null);
+});
+
+test('completed shell logs cannot stand in for an unverified current shell', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-shell-identity-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const projectsDir = path.join(root, 'projects');
+  const bucket = '-example';
+  const old = new Date('2026-10-01T00:00:00Z');
+  const recent = new Date('2026-10-01T01:00:00Z');
+  const now = new Date('2026-10-01T02:00:00Z');
+
+  for (const missing of ['path', 'file']) {
+    const sessionId = `${path.basename(root)}-${missing}`;
+    const transcript = path.join(projectsDir, bucket, `${sessionId}.jsonl`);
+    const tasks = path.join(root, `claude-${process.getuid()}`, bucket, sessionId, 'tasks');
+    const logA = path.join(tasks, 'oldjob.output');
+    const logB = path.join(tasks, 'activejob.output');
+    fs.mkdirSync(path.dirname(transcript), { recursive: true });
+    fs.mkdirSync(tasks, { recursive: true });
+
+    const append = (...entries) => {
+      fs.appendFileSync(transcript, entries.map((entry) => JSON.stringify({ timestamp: old, ...entry })).join('\n') + '\n');
+      fs.utimesSync(transcript, old, old);
+    };
+    const job = (id, file) => append(
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash' }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] },
+        toolUseResult: { backgroundTaskId: id, backgroundOutputPath: file } },
+    );
+    const notice = (id) => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
+    const origin = { kind: 'task-notification', producer: 'session-task' };
+    const finished = (id) => append(missing === 'file'
+      ? { type: 'user', origin, message: { content: notice(id) } }
+      : { type: 'attachment', attachment: { type: 'queued_command', commandMode: 'task-notification', origin, prompt: notice(id) } });
+    const activity = (count = 1) => backgroundShellActivity(sessionId, count, +old, { projectsDir, tempRoots: [root] });
+    job('oldjob', logA);
+    fs.writeFileSync(logA, 'output from completed shell\n');
+    fs.utimesSync(logA, old, old);
+    assert.equal(await activity(), +old);
+    append({ type: 'user', message: { content: notice('oldjob') } });
+    assert.equal(await activity(), +old, 'user text cannot mark a task complete');
+    finished('oldjob');
+    assert.equal(await activity(), null, 'a retained log no longer counts after the completion notification');
+    job('activejob', missing === 'path' ? undefined : logB);
+    if (missing === 'path') {
+      fs.writeFileSync(logB, 'new shell is writing output\n');
+      fs.utimesSync(logB, recent, recent);
+    }
+    assert.equal(await activity(), null, `active shell has a missing ${missing}`);
+    finished('activejob');
+    job('anotherjob', path.join(tasks, 'anotherjob.output'));
+    fs.writeFileSync(path.join(tasks, 'anotherjob.output'), 'known active shell\n');
+    fs.utimesSync(path.join(tasks, 'anotherjob.output'), recent, recent);
+    assert.equal(await activity(), +recent, 'a verified shell is eligible for activity tracking after earlier shells finish');
+    assert.equal(await activity(2), null, 'retained completed logs cannot satisfy a second shell');
+    fs.utimesSync(logA, now, now);
+    assert.equal(await activity(), +recent, 'a completed log does not contribute activity either');
+  }
+});
 
 const flat = (model, { input = 0, output = 0, cacheWrite5m = 0, cacheWrite1h = 0, cacheRead = 0 }) =>
   costUsd({ [model]: { input, output, cacheWrite5m, cacheWrite1h, cacheRead } });

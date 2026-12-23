@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { tmuxesForSession, claudeTitle, hasBackgroundShell, prefillPane, sendText, classify, discoverClaudeSessions, findAgentPid, parsePaneLine, paneModelLabel, paneContextPercent, trustDialogState, isCompacting, codexApprovalState } from './tmux-scraper.js';
+import { tmuxesForSession, claudeTitle, hasBackgroundShell, claudeBackgroundShellCount, prefillPane, sendText, classify, discoverClaudeSessions, findAgentPid, parsePaneLine, paneModelLabel, paneContextPercent, trustDialogState, isCompacting, codexApprovalState } from './tmux-scraper.js';
 
 const ID = '53fa5416-3437-4126-897c-e1c0b3daa2ac';
 
@@ -476,6 +476,22 @@ test('hasBackgroundShell detects the idle footer\'s singular "1 shell"', () => {
     '  ⏵⏵ auto mode on · 1 shell · ← for agents',
   ].join('\n');
   assert.equal(hasBackgroundShell(pane), true);
+});
+
+test('claudeBackgroundShellCount requires a shell-only footer below the composer', () => {
+  assert.equal(claudeBackgroundShellCount('❯ \n  ⏵⏵ auto mode on · 2 shells · esc to interrupt'), 2);
+  assert.equal(claudeBackgroundShellCount('❯ \n  · 1 shell'), 1);
+  for (const pane of [
+    '⏺ Done · 2 shells still running\n❯ ',
+    '❯ \n  · 1 shell, 1 monitor',
+    '❯ \n  · 2 background tasks',
+    '❯ \n  · 1 MCP task',
+    '❯ \n  · 1 shell · 1 monitor',
+    '❯ draft prompt\n  · 1 shell',
+    '· 2 shells',
+  ]) {
+    assert.equal(claudeBackgroundShellCount(pane), 0, pane);
+  }
 });
 
 test('hasBackgroundShell detects the plural footer form "2 shells"', () => {

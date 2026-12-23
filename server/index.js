@@ -1856,7 +1856,9 @@ async function main() {
   // 4h idle threshold gives ample hysteresis. Rebuild only when it actually acts.
   setInterval(() => {
     if (restartBarrier.draining()) return;
-    restartBarrier.run(() => sessionManager.reconcileSuspend(lastGraph?.sessions || [], readConfig()), 'reconcile-suspend')
+    const isBlocked = (sid) => hostApiFor('needsyou')?.stores.inbox?.snapshot().some((item) =>
+      item.sessionId === sid && item.blocking && item.state !== 'resolved');
+    restartBarrier.run(() => sessionManager.reconcileSuspend(lastGraph?.sessions || [], readConfig(), { isBlocked }), 'reconcile-suspend')
       .then((ids) => { if (ids.length) return rebuild(); })
       .catch(() => {});
   }, 60000);
