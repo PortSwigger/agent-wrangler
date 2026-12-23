@@ -704,3 +704,58 @@ test('a pane that refuses info mail leaves it unread and keeps waiting for the t
   assert.equal(await sweepDueSettles(d, 3 * SETTLE_MS), 0);
   assert.equal(store.list('CARD1')[0].state, 'unread');
 });
+
+test('a recipient whose action mail is read during an earlier delivery is not prompted for its new info mail', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'do this' }, 0);
+  store.append('CARD2', { from: 'sess_b', body: 'do that' }, 0);
+  const d = twoRecipientDeps(store, { CARD1: {}, CARD2: {} });
+  d.statusFor = (id) => (id === 'CARD1' ? 'working' : 'idle');
+  const calls = [];
+  d.paneDeferral.deliverOrDefer = async (args) => {
+    calls.push(args);
+    if (args.tmux === 'cc_one') {
+      await new Promise((r) => setTimeout(r, 5));
+      store.drain('CARD2', SETTLE_MS + 1);
+      store.append('CARD2', { from: 'sess_b', body: 'status', type: 'info' }, SETTLE_MS + 2);
+    }
+    d.sent.push({ name: args.tmux });
+    return 'sent';
+  };
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 1);
+  assert.deepEqual(d.sent.map((s) => s.name), ['cc_one']);
+  assert.deepEqual(calls.map((c) => c.tmux), ['cc_one']);
+  assert.equal(store.list('CARD2').find((m) => m.type === 'info').state, 'unread');
+
+  d.statusFor = () => 'working';
+  assert.equal(await sweepDueSettles(d, SETTLE_MS + 3), 1);
+  assert.equal(calls.at(-1).tmux, 'cc_two');
+  assert.equal(calls.at(-1).requireWorking, true);
+});
+
+test('a slow info delivery does not hold up the next tick\'s action mail or get repeated', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD2', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = twoRecipientDeps(store, { CARD1: {}, CARD2: {} });
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const calls = [];
+  d.paneDeferral.deliverOrDefer = async (args) => {
+    calls.push(args.tmux);
+    if (args.tmux === 'cc_two') await held;
+    return 'sent';
+  };
+  const sweep = createMailSettleSweeper(d);
+  assert.deepEqual(await sweep(2000), { skipped: false, notified: 0 });
+
+  store.append('CARD1', { from: 'sess_b', body: 'do this' }, 2000);
+  assert.deepEqual(await sweep(2000 + SETTLE_MS), { skipped: false, notified: 1 });
+  assert.deepEqual(calls, ['cc_two', 'cc_one']);
+  assert.equal(store.boxes.get('CARD2').lastNotifiedAt, null);
+
+  release();
+  await sweep.settled();
+  assert.equal(store.boxes.get('CARD2').lastNotifiedAt, 2000);
+  await sweep(4000 + SETTLE_MS);
+  assert.deepEqual(calls, ['cc_two', 'cc_one']);
+});

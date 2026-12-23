@@ -41,12 +41,17 @@ export async function deliverMailNotification(to, text, deps) {
     return wakeDormant(to, entry, deps);
   }
 
+  let declined = false;
+  const wanted = deps.infoOnly || !deps.actionPending ? undefined
+    : () => { if (deps.actionPending()) return true; declined = true; return false; };
   const beforeSend = async () => {
     if (mcpPending()) await waitForMcpReady(to, entry.relaunchedAt, mcpSeenAt, mcpReadyTimeoutMs, mcpReadyPollMs);
+    return wanted?.();
   };
   let reason = null;
   const onDefer = (r) => { reason = r; };
-  const delivery = await liveTransport(to, entry, target, text, socketFor(to), paneDeferral, beforeSend, onDefer, deps);
+  const delivery = await liveTransport(to, entry, target, text, socketFor(to), paneDeferral, beforeSend, onDefer, deps, false, wanted);
+  if (declined) return { mode: 'deferred', reason: 'action mail already read' };
   return delivery === 'deferred' ? { mode: 'deferred', reason } : { mode: 'live' };
 }
 

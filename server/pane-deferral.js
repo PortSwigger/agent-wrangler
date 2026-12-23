@@ -139,6 +139,7 @@ export function createPaneDeferral({
       const after = await blocker(id, name, sock, deferWhileWorking, allowWhileWorking, requireWorking);
       if (after) return defer(`${after} (after beforeSend)`);
     }
+    if (!canDeliver()) return defer('no longer deliverable');
     try {
       await sendText(name, text, sock);
     } catch (err) {

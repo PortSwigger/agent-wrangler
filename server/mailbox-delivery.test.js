@@ -147,6 +147,25 @@ test('the MCP-ready wait runs before a socket send', async () => {
   assert.ok(d.socketSent[0].pollsBefore > 2);
 });
 
+test('action mail read during the MCP-ready wait is not sent over the socket', async () => {
+  const d = socketDeps({ agent: 'claude' });
+  d.sessionManager.entryFor = () => ({ agent: 'claude', liveSessionId: 'LIVE1', relaunchedAt: Date.now() });
+  let unread = true;
+  let polls = 0;
+  d.mcpSeenAt = () => { polls += 1; if (polls > 1) { unread = false; return Date.now() + 1000; } return 0; };
+  d.actionPending = () => unread;
+  assert.deepEqual(await deliverMailNotification('CARD1', 'you have mail', d), { mode: 'deferred', reason: 'action mail already read' });
+  assert.deepEqual(d.socketSent, []);
+  assert.deepEqual(d.sent, []);
+});
+
+test('action mail still unread after the MCP-ready wait is sent over the socket', async () => {
+  const d = socketDeps({ agent: 'claude' });
+  d.actionPending = () => true;
+  assert.deepEqual(await deliverMailNotification('CARD1', 'you have mail', d), { mode: 'live' });
+  assert.equal(d.socketSent.length, 1);
+});
+
 const WORKING_SOCKET = { socketPath: '/s/x.sock', keyPath: '/s/x.key', status: 'working' };
 
 test('info mail reaches a working Claude recipient over its socket', async () => {
@@ -481,6 +500,26 @@ test('Codex mail rechecks for a new draft after waiting for MCP readiness', asyn
   assert.match(result.reason, /^composer not confirmed empty: .* \(after beforeSend\)$/);
   assert.match(result.reason, /"check":"visible-content"/);
   assert.doesNotMatch(result.reason, /a new draft/);
+  assert.deepEqual(d.sent, []);
+});
+
+test('Codex action mail read during the MCP-ready wait is not pasted', async () => {
+  const d = paneDeps();
+  const relaunchedAt = Date.now();
+  d.sessionManager.entryFor = () => ({ agent: 'codex', relaunchedAt });
+  let unread = true;
+  d.mcpSeenAt = () => { unread = false; return relaunchedAt + 1; };
+  d.actionPending = () => unread;
+  assert.deepEqual(await deliverMailNotification('CARD1', 'you have mail', d), { mode: 'deferred', reason: 'action mail already read' });
+  assert.deepEqual(d.sent, []);
+});
+
+test('Codex action mail read while the pane is rechecked is not pasted', async () => {
+  let unread = true;
+  let captures = 0;
+  const d = paneDeps({ pane: () => { captures += 1; if (captures > 1) unread = false; return `${codexWorking}\n${codexEmpty}`; } });
+  d.actionPending = () => unread;
+  assert.deepEqual(await deliverMailNotification('CARD1', 'you have mail', d), { mode: 'deferred', reason: 'action mail already read' });
   assert.deepEqual(d.sent, []);
 });
 

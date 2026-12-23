@@ -61,17 +61,22 @@ export function createDeferralTracker({ log = defaultLog } = {}) {
 // Process every due settle window and notify live recipients over their transport.
 // Terminal delivery protects drafts and dialogs; Claude's paste fallback waits idle.
 // Dormant mail stays unread and is retried until the session is resumed.
-// `takeDueSettles` durably marks attempts in progress and load recovery re-opens
-// them after a server restart. The in-flight guard prevents overlapping sweeps.
-// Isolates failures per recipient so one bad delivery can't abort the sweep.
+// `takeDueSettles` durably marks attempts in progress, which also keeps a
+// recipient out of later sweeps until its delivery settles, and load recovery
+// re-opens them after a server restart. Isolates failures per recipient so one
+// bad delivery can't abort the sweep.
 //
 // Info mail never starts a turn: a batch with no new action mail waits, unread
 // and still due, until its recipient's board status says it is mid-turn, and is
 // then taken on that sweep, without waiting out its settle window, and delivered
-// the way action mail reaches a working session. Action recipients go first so a
-// slow info delivery never delays them. Without a `statusFor` dep nothing is held.
-export async function sweepDueSettles(deps, now = Date.now()) {
-  const { mailStore, onError, deferrals } = deps;
+// the way action mail reaches a working session. Whether a batch still holds
+// unannounced action mail is decided just before each delivery, and again after
+// any readiness wait, so a batch read meanwhile never prompts as action mail.
+// Action recipients go first; info deliveries run concurrently after them, and
+// `detachInfo(promise)`, when given, takes them over so the sweep returns
+// without waiting for them. Without a `statusFor` dep nothing is held.
+export async function sweepDueSettles(deps, now = Date.now(), { detachInfo } = {}) {
+  const { mailStore, deferrals } = deps;
   let notified = 0;
   const reopen = new Set();
   const infoGate = deps.statusFor ? (to) => {
@@ -79,57 +84,91 @@ export async function sweepDueSettles(deps, now = Date.now()) {
     if (!entry || entry.archivedAt) return undefined;
     return deps.statusFor(to) === 'working' ? 'now' : 'hold';
   } : undefined;
+  const actionFirst = (to) => (mailStore.promptPending(to) ? 0 : 1);
   const due = mailStore.takeDueSettles(now, infoGate)
-    .map((to) => ({ to, infoOnly: !!deps.statusFor && !mailStore.promptPending(to) }))
-    .sort((a, b) => a.infoOnly - b.infoOnly);
-  for (const { to, infoOnly } of due) {
-    try {
-      const pending = mailStore.unreadMessages(to);
-      if (!pending.length) {
-        mailStore.clearSettle(to);
-        deferrals?.resolved(to);
-        continue;
-      }
-      const mode = await deliverMailNotification(to, composeMailNotification(pending), infoOnly ? { ...deps, infoOnly: true } : deps);
-      if (mode.mode === 'skip') {
-        mailStore.markUndeliverable(to);
-        deferrals?.resolved(to);
-      } else if (mode.mode === 'error') {
-        // Re-arm a fresh settle window after failed delivery.
-        reopen.add(to);
-        onError?.(to, new Error(mode.error || 'mail delivery failed'));
-      } else if (mode.mode === 'deferred') {
-        reopen.add(to);
-        if (infoOnly) deferrals?.resolved(to);
-        else deferrals?.deferred(to, mode.reason, now, pending.map((m) => m.id));
-      } else {
-        mailStore.markNotified(to, now);
-        deferrals?.resolved(to);
-        notified += 1;
-      }
-    } catch (err) {
-      reopen.add(to);
-      try { onError?.(to, err); } catch { /* surfacing must never crash the sweep */ }
+    .map((to) => ({ to, rank: deps.statusFor ? actionFirst(to) : 0 }))
+    .sort((a, b) => a.rank - b.rank);
+  const info = [];
+  for (const { to } of due) {
+    if (deps.statusFor && !mailStore.promptPending(to)) {
+      const own = new Set();
+      info.push(deliverDue(deps, to, now, own).then(
+        (n) => { mailStore.reopenSettles([...own], now); return n; },
+        (err) => { try { deps.onError?.(to, err); } catch { /* surfacing must never crash the sweep */ } return 0; },
+      ));
+      continue;
     }
+    notified += await deliverDue(deps, to, now, reopen);
   }
   mailStore.reopenSettles([...reopen], now);
   deferrals?.prune(now);
-  return notified;
+  const infoDone = Promise.all(info).then((counts) => counts.reduce((a, b) => a + b, 0));
+  if (detachInfo) {
+    detachInfo(infoDone);
+    return notified;
+  }
+  return notified + await infoDone;
+}
+
+async function deliverDue(deps, to, now, reopen) {
+  const { mailStore, onError, deferrals } = deps;
+  try {
+    const pending = mailStore.unreadMessages(to);
+    if (!pending.length) {
+      mailStore.clearSettle(to);
+      deferrals?.resolved(to);
+      return 0;
+    }
+    const infoOnly = !!deps.statusFor && !mailStore.promptPending(to);
+    const delivery = !deps.statusFor ? deps
+      : infoOnly ? { ...deps, infoOnly: true }
+      : { ...deps, actionPending: () => mailStore.promptPending(to) };
+    const mode = await deliverMailNotification(to, composeMailNotification(pending), delivery);
+    if (mode.mode === 'skip') {
+      mailStore.markUndeliverable(to);
+      deferrals?.resolved(to);
+    } else if (mode.mode === 'error') {
+      // Re-arm a fresh settle window after failed delivery.
+      reopen.add(to);
+      onError?.(to, new Error(mode.error || 'mail delivery failed'));
+    } else if (mode.mode === 'deferred') {
+      reopen.add(to);
+      if (deps.statusFor && !mailStore.promptPending(to)) deferrals?.resolved(to);
+      else deferrals?.deferred(to, mode.reason, now, pending.map((m) => m.id));
+    } else {
+      mailStore.markNotified(to, now);
+      deferrals?.resolved(to);
+      return 1;
+    }
+  } catch (err) {
+    reopen.add(to);
+    try { onError?.(to, err); } catch { /* surfacing must never crash the sweep */ }
+  }
+  return 0;
 }
 
 // Build the guarded tick. A recent-resume MCP readiness wait can outlast the
-// poll cadence, so overlapping sweeps are skipped.
+// poll cadence, so overlapping sweeps are skipped. Info deliveries are left
+// running in the background, so a slow one never holds up the next tick's
+// action mail; `sweep.settled()` resolves once those have finished.
 export function createMailSettleSweeper(deps) {
   let sweeping = false;
+  const background = new Set();
+  const detachInfo = (promise) => {
+    background.add(promise);
+    promise.finally(() => background.delete(promise));
+  };
   deps = { deferrals: createDeferralTracker({ log: deps.log }), ...deps };
-  return async function sweep(now = Date.now()) {
+  async function sweep(now = Date.now()) {
     if (sweeping) return { skipped: true };
     sweeping = true;
     try {
-      const notified = await sweepDueSettles(deps, now);
+      const notified = await sweepDueSettles(deps, now, { detachInfo });
       return { skipped: false, notified };
     } finally {
       sweeping = false;
     }
-  };
+  }
+  sweep.settled = () => Promise.all([...background]);
+  return sweep;
 }
