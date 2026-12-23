@@ -332,6 +332,16 @@ export class MailboxStore {
     }
   }
 
+  // Hand a taken recipient back to later sweeps without delivering, keeping
+  // the settle window that mail arriving meanwhile opened.
+  releaseDelivery(to, now = Date.now()) {
+    const box = this.boxes.get(to);
+    if (!box || box.deliveryStartedAt == null) return;
+    box.deliveryStartedAt = null;
+    if (box.settleDeadline == null && box.messages.some((m) => m.state === 'unread')) box.settleDeadline = now + SETTLE_MS;
+    this._save();
+  }
+
   clearSettle(to) {
     const box = this.boxes.get(to);
     if (!box || (box.settleDeadline == null && box.deliveryStartedAt == null)) return;

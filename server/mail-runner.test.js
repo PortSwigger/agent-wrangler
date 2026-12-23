@@ -759,3 +759,38 @@ test('a slow info delivery does not hold up the next tick\'s action mail or get 
   await sweep(4000 + SETTLE_MS);
   assert.deepEqual(calls, ['cc_two', 'cc_one']);
 });
+
+test('an info-only recipient that gains action mail mid-sweep is announced once, when the action is due', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'do this' }, 0);
+  store.append('CARD2', { from: 'sess_b', body: 'status', type: 'info' }, 0);
+  const live = { CARD1: { tmux: 'cc_one', socket: '/s' }, CARD2: { tmux: 'cc_two', socket: '/s' }, CARD3: { tmux: 'cc_three', socket: '/s' } };
+  const d = deps({ mailStore: store, live, entries: { CARD1: {}, CARD2: {}, CARD3: {} } });
+  d.statusFor = () => 'working';
+  const calls = [];
+  d.paneDeferral.deliverOrDefer = async (args) => {
+    calls.push({ tmux: args.tmux, unread: store.unreadMessages('CARD2').length });
+    if (args.tmux === 'cc_one') {
+      await new Promise((r) => setTimeout(r, 5));
+      store.append('CARD2', { from: 'sess_c', body: 'do that' }, SETTLE_MS + 1);
+      store.append('CARD3', { from: 'sess_c', body: 'and this' }, SETTLE_MS + 1);
+    }
+    return 'sent';
+  };
+  const sweep = createMailSettleSweeper(d);
+  assert.deepEqual(await sweep(SETTLE_MS), { skipped: false, notified: 1 });
+  assert.deepEqual(calls.map((c) => c.tmux), ['cc_one']);
+  assert.equal(store.boxes.get('CARD2').deliveryStartedAt, null);
+  assert.equal(store.boxes.get('CARD2').settleDeadline, 2 * SETTLE_MS + 1);
+
+  assert.deepEqual(await sweep(SETTLE_MS + 2000), { skipped: false, notified: 0 });
+  assert.deepEqual(calls.map((c) => c.tmux), ['cc_one']);
+
+  assert.deepEqual(await sweep(2 * SETTLE_MS + 1), { skipped: false, notified: 2 });
+  assert.deepEqual(calls.map((c) => c.tmux).sort(), ['cc_one', 'cc_three', 'cc_two']);
+  assert.equal(calls.find((c) => c.tmux === 'cc_two').unread, 2);
+  assert.equal(store.boxes.get('CARD2').lastNotifiedAt, 2 * SETTLE_MS + 1);
+  await sweep.settled();
+  assert.deepEqual(await sweep(4 * SETTLE_MS), { skipped: false, notified: 0 });
+  assert.equal(calls.length, 3);
+});

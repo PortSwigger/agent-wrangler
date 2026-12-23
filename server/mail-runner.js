@@ -74,7 +74,9 @@ export function createDeferralTracker({ log = defaultLog } = {}) {
 // any readiness wait, so a batch read meanwhile never prompts as action mail.
 // Action recipients go first; info deliveries run concurrently after them, and
 // `detachInfo(promise)`, when given, takes them over so the sweep returns
-// without waiting for them. Without a `statusFor` dep nothing is held.
+// without waiting for them. An info-only recipient that gains action mail
+// before its turn in the sweep is put back, so both go out together when the
+// action mail's own settle window ends. Without a `statusFor` dep nothing is held.
 export async function sweepDueSettles(deps, now = Date.now(), { detachInfo } = {}) {
   const { mailStore, deferrals } = deps;
   let notified = 0;
@@ -89,7 +91,11 @@ export async function sweepDueSettles(deps, now = Date.now(), { detachInfo } = {
     .map((to) => ({ to, rank: deps.statusFor ? actionFirst(to) : 0 }))
     .sort((a, b) => a.rank - b.rank);
   const info = [];
-  for (const { to } of due) {
+  for (const { to, rank } of due) {
+    if (rank === 1 && mailStore.promptPending(to)) {
+      mailStore.releaseDelivery(to, now);
+      continue;
+    }
     if (deps.statusFor && !mailStore.promptPending(to)) {
       const own = new Set();
       info.push(deliverDue(deps, to, now, own).then(
