@@ -272,7 +272,7 @@ test('send_message: a mailCapable recipient gets queued into the mailbox, not pa
   const d = mailDeps(sent);
   const out = await sendMessageTool.handler({ deps: d, caller: 'CARD1' }, { to: 'MAILBOX1', text: 'hi' });
   assert.equal(sent.length, 0); // no pane paste at send time
-  assert.deepEqual(out.structuredContent, { to: 'MAILBOX1', label: null, queued: true, id: 'mail_1' });
+  assert.deepEqual(out.structuredContent, { to: 'MAILBOX1', label: null, queued: true, id: 'mail_1', type: 'action' });
   assert.equal(d.appended.length, 1);
   assert.equal(d.appended[0].to, 'MAILBOX1');
   assert.equal(d.appended[0].msg.from, 'CARD1');
@@ -331,4 +331,26 @@ test('send_message: a recipient with no mapping entry at all falls back to the l
   const out = await sendMessageTool.handler({ deps: deps(sent), caller: 'CARD1' }, { to: 'CARD2', text: 'ping' });
   assert.equal(out.structuredContent.delivered, true);
   assert.equal(sent.length, 1);
+});
+
+test('send_message: an info type is queued as info and echoed back', async () => {
+  const d = mailDeps([]);
+  const out = await sendMessageTool.handler({ deps: d, caller: 'CARD1' }, { to: 'MAILBOX1', text: 'status: green', type: 'info' });
+  assert.equal(out.isError, undefined);
+  assert.equal(d.appended[0].msg.type, 'info');
+  assert.equal(out.structuredContent.type, 'info');
+});
+
+test('send_message: an unset type is queued as action', async () => {
+  const d = mailDeps([]);
+  await sendMessageTool.handler({ deps: d, caller: 'CARD1' }, { to: 'MAILBOX1', text: 'please look' });
+  assert.equal(d.appended[0].msg.type, 'action');
+});
+
+test('send_message: an unknown type is refused before anything is queued', async () => {
+  const d = mailDeps([]);
+  const out = await sendMessageTool.handler({ deps: d, caller: 'CARD1' }, { to: 'MAILBOX1', text: 'hi', type: 'urgent' });
+  assert.equal(out.isError, true);
+  assert.match(out.content[0].text, /type must be one of action, info/);
+  assert.equal(d.appended.length, 0);
 });

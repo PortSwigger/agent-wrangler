@@ -10,7 +10,9 @@ import { findClaudeSocket as defaultFindSocket, sendToClaudeSocket as defaultSen
 // until it is resumed by a human or another workflow, unless `wakesDormant()`
 // is true: then it is resumed bare and the notification follows through the
 // gated live path on the next sweep, so it never pastes into a booting pane or
-// over a draft.
+// over a draft. With `deps.infoOnly` the batch holds only info mail: it is
+// delivered to a session that is mid-turn and otherwise deferred, never waking
+// a dormant session or starting a turn on an idle one.
 export async function deliverMailNotification(to, text, deps) {
   notePrompt(text, 'mail');
   const { tmuxFor, socketFor, sessionManager, paneDeferral } = deps;
@@ -21,6 +23,9 @@ export async function deliverMailNotification(to, text, deps) {
   if (!entry || entry.archivedAt) return { mode: 'skip' };
 
   const target = tmuxFor(to);
+  if (deps.infoOnly && (!target || deps.statusFor?.(to) !== 'working')) {
+    return { mode: 'deferred', reason: 'info mail waits for a turn' };
+  }
   if (!target) {
     if (!deps.wakesDormant?.()) return { mode: 'deferred', reason: 'no tmux target' };
     if (entry.snooze) return { mode: 'deferred', reason: 'snoozed, not waking' };
@@ -127,9 +132,11 @@ async function liveTransport(id, entry, tmux, text, socket, paneDeferral, before
     }
   }
   // Codex accepts guidance during a turn, but the paste still needs clear input
-  // and no dialog. Claude's paste fallback continues to wait until idle.
+  // and no dialog. Claude's paste fallback continues to wait until idle, so it
+  // has no moment to deliver info mail, which must not start a turn.
   return paneDeferral.deliverOrDefer({
-    id, text, tmux, socket, deferWhileWorking: true, allowWhileWorking: adapterFor(entry.agent).terminal.allowWhileWorking, queueOnDefer, beforeSend, onDefer, canDeliver,
+    id, text, tmux, socket, deferWhileWorking: true, allowWhileWorking: adapterFor(entry.agent).terminal.allowWhileWorking,
+    requireWorking: !!deps.infoOnly, queueOnDefer, beforeSend, onDefer, canDeliver,
   });
 }
 

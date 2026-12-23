@@ -12,18 +12,22 @@ export const SETTLE_MS = 10_000;
 // notification — the point Phase 2's nudge cycle (1+5+20min) would have given up.
 export const AMBER_MS = 30 * 60 * 1000;
 
+export const MAIL_TYPES = ['action', 'info'];
+
+// Per type: info mail can sit unread for a long time, waiting for its
+// recipient's next turn, and must never use up the room action mail needs.
 export const UNREAD_CAP_MESSAGES = 20;
 export const UNREAD_CAP_BYTES = 256 * 1024;
 // Read retention exists for ONE thing: read_mail() returns an oversized message
 // as an excerpt and read_mail({id}) fetches the full body seconds later (measured
 // over 480 real read_mail calls: 43 targeted reads, median 4s after the drain
 // that delivered them, 91% within a minute). So it only has to outlive a single
-// drain — but it must outlive the WHOLE of one, and a drain can hand back
-// UNREAD_CAP_MESSAGES messages at once. Pinned to the unread caps rather than
+// drain — but it must outlive the WHOLE of one, and a drain can hand back the
+// unread caps of every type at once. Derived from the unread caps rather than
 // restated as literals so the two can never drift apart and evict the earliest
 // message of the very batch that just delivered it.
-export const READ_RETENTION_MESSAGES = UNREAD_CAP_MESSAGES;
-export const READ_RETENTION_BYTES = UNREAD_CAP_BYTES;
+export const READ_RETENTION_MESSAGES = UNREAD_CAP_MESSAGES * MAIL_TYPES.length;
+export const READ_RETENTION_BYTES = UNREAD_CAP_BYTES * MAIL_TYPES.length;
 export const TOTAL_STORE_CAP_BYTES = 4 * 1024 * 1024;
 // How long unread mail on an ARCHIVED card is worth keeping. Unread mail is the
 // one class the caps deliberately can't touch (a sender was told `queued: true`,
@@ -58,6 +62,7 @@ export const READ_GRACE_MS = 5 * 60 * 1000;
 export const SEND_MAX_BYTES = 32 * 1024;
 
 const byteSize = (s) => Buffer.byteLength(s, 'utf8');
+const isInfo = (m) => m.type === 'info';
 
 // Durable per-recipient mailbox. Mirrors the schedule-store/task-store mould:
 // state held in memory, mutation methods are SYNCHRONOUS, persistence is a side
@@ -68,7 +73,7 @@ const byteSize = (s) => Buffer.byteLength(s, 'utf8');
 // them interleave and clobber each other across an await. Every method here runs
 // to completion with no await, so two calls can never interleave within one process.
 //
-// On disk: { "<cardId>": { messages: [{id,from,fromLabel,at,body,size,state,readAt}],
+// On disk: { "<cardId>": { messages: [{id,from,fromLabel,at,body,size,type,state,readAt}],
 //   settleDeadline, deliveryStartedAt, lastNotifiedAt } }. `state` is the ONE source of truth for a
 // message's lifecycle ('unread' | 'undeliverable' | 'read') — no separate `read`
 // boolean, so there is nothing to drift out of sync with it.
@@ -92,6 +97,7 @@ export class MailboxStore {
         messages: box.messages.map((m) => ({
           ...m,
           size: typeof m.size === 'number' ? m.size : byteSize(m.body ?? ''),
+          type: m.type === 'info' ? 'info' : 'action',
         })),
         settleDeadline: box.settleDeadline ?? null,
         deliveryStartedAt: box.deliveryStartedAt ?? null,
@@ -197,24 +203,30 @@ export class MailboxStore {
   // verbatim) — checked BEFORE the append, so a refused send never partially
   // lands. First arrival for a recipient with no pending window opens a fresh
   // SETTLE_MS deadline; further mail (from any sender) joins the same batch
-  // without extending it — a fixed window, not a debounce.
-  append(to, { from, fromLabel = null, body }, now = Date.now()) {
+  // without extending it — a fixed window, not a debounce. The exception is
+  // action mail joining a window that is only being held for info mail (see
+  // takeDueSettles): it gets a fresh window of its own, so it is batched the
+  // same way as action mail sent to an empty box.
+  append(to, { from, fromLabel = null, body, type = 'action' }, now = Date.now()) {
+    if (!MAIL_TYPES.includes(type)) throw new Error(`Unknown mail type ${type}: use one of ${MAIL_TYPES.join(', ')}.`);
     const box = this._box(to);
     const size = byteSize(body);
-    const unread = box.messages.filter((m) => m.state === 'unread');
+    const unread = box.messages.filter((m) => m.state === 'unread' && (m.type === 'info') === (type === 'info'));
     const unreadBytes = unread.reduce((n, m) => n + m.size, 0);
     if (unread.length >= UNREAD_CAP_MESSAGES || unreadBytes + size > UNREAD_CAP_BYTES) {
       throw new Error(
-        `Recipient ${to} has too much unread mail (max ${UNREAD_CAP_MESSAGES} messages / `
+        `Recipient ${to} has too much unread ${type} mail (max ${UNREAD_CAP_MESSAGES} messages / `
         + `${Math.round(UNREAD_CAP_BYTES / 1024)}KB) — it is backed up and not reading its mail.`,
       );
     }
     const message = {
       id: `mail_${crypto.randomBytes(6).toString('hex')}`,
-      from, fromLabel, at: now, body, size, state: 'unread', readAt: null,
+      from, fromLabel, at: now, body, size, type, state: 'unread', readAt: null,
     };
+    const heldForInfo = type === 'action' && box.settleDeadline != null && box.settleDeadline <= now
+      && box.deliveryStartedAt == null && box.messages.some((m) => m.state === 'unread') && !this._promptPending(box);
     box.messages.push(message);
-    if (box.settleDeadline == null) box.settleDeadline = now + SETTLE_MS;
+    if (box.settleDeadline == null || heldForInfo) box.settleDeadline = now + SETTLE_MS;
     this._enforceRetentionCaps(box, now);
     this._save();
     return { id: message.id };
@@ -257,15 +269,33 @@ export class MailboxStore {
   _evictableCount(box) { return box.messages.filter((m) => this._isEvictable(m)).length; }
   _evictableBytes(box) { return box.messages.filter((m) => this._isEvictable(m)).reduce((n, m) => n + m.size, 0); }
 
+  // Whether the box holds unread action mail its recipient has not been told
+  // about. Info mail never prompts, and action mail already announced does not
+  // need announcing again just because info mail arrived after it.
+  _promptPending(box) {
+    const since = box.lastNotifiedAt ?? -Infinity;
+    return box.messages.some((m) => m.state === 'unread' && !isInfo(m) && m.at >= since);
+  }
+
+  promptPending(to) {
+    const box = this.boxes.get(to);
+    return !!box && this._promptPending(box);
+  }
+
   // Durably mark due recipients in progress before delivery. A restart clears
   // this marker and reopens an immediate settle window for any unread mail.
-  takeDueSettles(now = Date.now()) {
+  // `hold(to)` leaves a due window untouched, still due, so it is offered again
+  // on every sweep without a store write until the hold lifts; the caller uses
+  // it to keep info mail back until its recipient is mid-turn.
+  takeDueSettles(now = Date.now(), hold = () => false) {
     const due = [];
     let changed = false;
     for (const [to, box] of this.boxes) {
       if (box.settleDeadline == null || box.settleDeadline > now || box.deliveryStartedAt != null) continue;
+      const hasUnread = box.messages.some((m) => m.state === 'unread');
+      if (hasUnread && !this._promptPending(box) && hold(to)) continue;
       box.settleDeadline = null;
-      if (box.messages.some((m) => m.state === 'unread')) {
+      if (hasUnread) {
         box.deliveryStartedAt = now;
         due.push(to);
       }
@@ -415,17 +445,20 @@ export class MailboxStore {
   // pending and fall back to the oldest unread message's own timestamp — the
   // same fallback already used for "never notified at all" (a dormant wake
   // whose resume failed — no Phase-1 deliveryFailed tracking, see the spec).
+  // Amber counts action mail only: info mail waiting for the recipient's next
+  // turn is not a sign that it has stopped reading its mail.
   unreadInfo(to, now = Date.now()) {
     const box = this.boxes.get(to);
     const unread = box ? box.messages.filter((m) => m.state === 'unread') : [];
     if (!unread.length) return { unread: 0, notifiedAt: null, amber: false, senders: [] };
     const notifiedAt = box.settleDeadline == null ? (box.lastNotifiedAt ?? null) : null;
-    const oldestAt = Math.min(...unread.map((m) => m.at));
+    const actions = unread.filter((m) => !isInfo(m));
+    const oldestAt = actions.length ? Math.min(...actions.map((m) => m.at)) : null;
     const age = now - (notifiedAt ?? oldestAt);
     return {
       unread: unread.length,
       notifiedAt,
-      amber: age >= AMBER_MS,
+      amber: actions.length > 0 && age >= AMBER_MS,
       senders: [...new Set(unread.map((m) => m.from).filter(Boolean))],
     };
   }

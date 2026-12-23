@@ -515,3 +515,150 @@ for (const [check, blockedPane] of [
     assert.equal(d.sent.length, 1);
   });
 }
+
+function typedDeps({ store, live = false, status = 'idle', wakes = true } = {}) {
+  const d = deps({
+    mailStore: store,
+    live: live ? { CARD1: { tmux: 'cc_one', socket: '/s' } } : {},
+    entries: { CARD1: { cwd: os.tmpdir() } },
+  });
+  d.wakesDormant = () => wakes;
+  d.status = status;
+  d.statusFor = () => d.status;
+  const calls = [];
+  d.calls = calls;
+  d.paneDeferral = {
+    deliverOrDefer: async (args) => { calls.push(args); d.sent.push({ name: args.tmux, text: args.text, socket: args.socket }); return 'sent'; },
+  };
+  return d;
+}
+
+test('info mail to an idle live recipient is held without a write, then delivered when it starts working', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store, live: true });
+  let saves = 0;
+  const save = store._save.bind(store);
+  store._save = () => { saves += 1; return save(); };
+
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 0);
+  assert.equal(await sweepDueSettles(d, SETTLE_MS + 60_000), 0);
+  assert.equal(d.sent.length, 0);
+  assert.equal(saves, 0);
+  assert.equal(store.boxes.get('CARD1').settleDeadline, SETTLE_MS);
+  assert.equal(store.list('CARD1')[0].state, 'unread');
+
+  d.status = 'working';
+  assert.equal(await sweepDueSettles(d, SETTLE_MS + 62_000), 1);
+  assert.equal(d.sent.length, 1);
+  assert.equal(d.calls[0].requireWorking, true);
+  assert.equal(store.boxes.get('CARD1').lastNotifiedAt, SETTLE_MS + 62_000);
+  assert.equal(store.list('CARD1')[0].state, 'unread');
+});
+
+test('info mail never wakes a dormant recipient even when mail may wake sessions', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store, status: null });
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 0);
+  assert.equal(await sweepDueSettles(d, 10 * SETTLE_MS), 0);
+  assert.equal(d.resumed.length, 0);
+  assert.equal(d.sent.length, 0);
+  assert.equal(store.list('CARD1')[0].state, 'unread');
+});
+
+test('action mail still wakes a dormant recipient and reaches an idle live one at the settle deadline', async () => {
+  const dormantStore = new MailboxStore(tmpFile());
+  dormantStore.append('CARD1', { from: 'sess_a', body: 'do this' }, 0);
+  const dormant = typedDeps({ store: dormantStore, status: null });
+  await sweepDueSettles(dormant, SETTLE_MS);
+  assert.equal(dormant.resumed.length, 1);
+  assert.deepEqual(dormant.resumed[0].opts, { reason: 'mail', automatic: true });
+
+  const liveStore = new MailboxStore(tmpFile());
+  liveStore.append('CARD1', { from: 'sess_a', body: 'do this', type: 'action' }, 0);
+  const live = typedDeps({ store: liveStore, live: true });
+  assert.equal(await sweepDueSettles(live, SETTLE_MS - 1), 0);
+  assert.equal(await sweepDueSettles(live, SETTLE_MS), 1);
+  assert.equal(live.sent.length, 1);
+  assert.equal(live.calls[0].requireWorking, false);
+});
+
+for (const live of [true, false]) {
+  test(`action mail joining held info mail is announced together after a fresh settle window (${live ? 'live' : 'dormant'})`, async () => {
+    const store = new MailboxStore(tmpFile());
+    store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+    const d = typedDeps({ store, live, status: live ? 'idle' : null });
+    assert.equal(await sweepDueSettles(d, SETTLE_MS), 0);
+    store.append('CARD1', { from: 'sess_b', body: 'do this' }, 15_000);
+    assert.equal(await sweepDueSettles(d, 20_000), 0);
+    assert.equal(d.sent.length + d.resumed.length, 0);
+    await sweepDueSettles(d, 15_000 + SETTLE_MS);
+    if (live) {
+      assert.equal(d.sent.length, 1);
+      assert.match(d.sent[0].text, /2 messages\./);
+      assert.equal(d.calls[0].requireWorking, false);
+    } else {
+      assert.equal(d.resumed.length, 1);
+    }
+  });
+}
+
+test('info mail after an unread action prompt does not prompt an idle recipient again', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'do this' }, 0);
+  const d = typedDeps({ store, live: true });
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 1);
+  store.append('CARD1', { from: 'sess_b', body: 'status', type: 'info' }, SETTLE_MS + 5);
+  assert.equal(await sweepDueSettles(d, 3 * SETTLE_MS), 0);
+  assert.equal(d.sent.length, 1);
+  d.status = 'working';
+  assert.equal(await sweepDueSettles(d, 3 * SETTLE_MS + 1), 1);
+  assert.match(d.sent[1].text, /2 messages\./);
+});
+
+test('info mail to an archived recipient is marked undeliverable, not held', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store });
+  d.sessionManager.entryFor = () => ({ archivedAt: 1 });
+  await sweepDueSettles(d, SETTLE_MS);
+  assert.equal(store.list('CARD1')[0].state, 'undeliverable');
+  assert.equal(d.resumed.length, 0);
+});
+
+test('held info mail survives a restart and is delivered at the next turn', async () => {
+  const file = tmpFile();
+  const store = new MailboxStore(file);
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store, live: true });
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 0);
+
+  d.mailStore = new MailboxStore(file);
+  assert.equal(await sweepDueSettles(d, 2 * SETTLE_MS), 0);
+  d.status = 'working';
+  assert.equal(await sweepDueSettles(d, 3 * SETTLE_MS), 1);
+  assert.equal(d.sent.length, 1);
+  assert.equal(d.mailStore.list('CARD1')[0].state, 'unread');
+});
+
+test('info mail to a working recipient goes out at the settle deadline like action mail', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store, live: true, status: 'working' });
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 1);
+  assert.equal(d.calls[0].requireWorking, true);
+});
+
+test('a pane that refuses info mail leaves it unread and keeps waiting for the turn', async () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('CARD1', { from: 'sess_a', body: 'status', type: 'info' }, 0);
+  const d = typedDeps({ store, live: true, status: 'working' });
+  d.paneDeferral.deliverOrDefer = async ({ onDefer }) => { onDefer?.('pane idle'); return 'deferred'; };
+  assert.equal(await sweepDueSettles(d, SETTLE_MS), 0);
+  assert.equal(store.list('CARD1')[0].state, 'unread');
+  assert.equal(store.boxes.get('CARD1').lastNotifiedAt, null);
+  d.status = 'idle';
+  assert.equal(await sweepDueSettles(d, 3 * SETTLE_MS), 0);
+  assert.equal(store.list('CARD1')[0].state, 'unread');
+});

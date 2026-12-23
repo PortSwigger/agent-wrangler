@@ -528,7 +528,7 @@ const schedulesWrite = ({ scheduleStore }) => ({
 const mailRead = ({ mailStore }) => ({
   mail: {
     unread: (sid) => mailStore.unreadInfo(sid),
-    // Metadata only: id, from, fromLabel, at, size, state and readAt; no text.
+    // Metadata only: id, from, fromLabel, at, size, type, state and readAt; no text.
     list: (sid) => mailStore.list(sid),
   },
 });
@@ -537,7 +537,8 @@ const mailSend = ({ id, mailStore }) => ({
   mail: {
     // `from` FORCED: mail is attributable by construction, so an extension can
     // never post a message that reads as having come from a peer session.
-    send: (to, text) => mailStore.append(to, { from: `ext:${id}`, body: text }),
+    // `type: 'info'` holds it until the recipient's next turn (mailbox-store.js).
+    send: (to, text, { type } = {}) => mailStore.append(to, { from: `ext:${id}`, body: text, ...(type ? { type } : {}) }),
   },
 });
 

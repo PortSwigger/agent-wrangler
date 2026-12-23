@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   MailboxStore, SETTLE_MS, AMBER_MS, UNREAD_CAP_MESSAGES, UNREAD_CAP_BYTES,
-  READ_RETENTION_MESSAGES, READ_RETENTION_BYTES, TOTAL_STORE_CAP_BYTES, UNREAD_TTL_MS, READ_GRACE_MS,
+  READ_RETENTION_MESSAGES, READ_RETENTION_BYTES, TOTAL_STORE_CAP_BYTES, UNREAD_TTL_MS, READ_GRACE_MS, MAIL_TYPES,
 } from './mailbox-store.js';
 
 function tmpFile() {
@@ -311,9 +311,9 @@ test('forget: drops the whole box (card purge)', () => {
   assert.deepEqual(store.list('rcpt'), []);
 });
 
-test('read retention is pinned to the unread caps — a single drain can hand back UNREAD_CAP_MESSAGES messages, so retention must outlive the whole of one', () => {
-  assert.equal(READ_RETENTION_MESSAGES, UNREAD_CAP_MESSAGES);
-  assert.equal(READ_RETENTION_BYTES, UNREAD_CAP_BYTES);
+test('read retention is pinned to the unread caps — a single drain can hand back the unread caps of every mail type, so retention must outlive the whole of one', () => {
+  assert.equal(READ_RETENTION_MESSAGES, UNREAD_CAP_MESSAGES * MAIL_TYPES.length);
+  assert.equal(READ_RETENTION_BYTES, UNREAD_CAP_BYTES * MAIL_TYPES.length);
 });
 
 test('read retention outlives a full drain: every message of a max-size batch is still fetchable by id afterwards', () => {
@@ -657,9 +657,9 @@ test('list: returns detached metadata for every state without body or excerpt', 
   const before = fs.readFileSync(store.file, 'utf8');
   const listed = store.list('rcpt');
   assert.deepEqual(listed, [
-    { id: undeliverableId, from: 'b', fromLabel: null, at: 50, size: 21, state: 'undeliverable', readAt: null },
-    { id: readId, from: 'a', fromLabel: 'Alpha', at: 100, size: 12, state: 'read', readAt: 101 },
-    { id: unreadId, from: 'c', fromLabel: null, at: 200, size: 14, state: 'unread', readAt: null },
+    { id: undeliverableId, from: 'b', fromLabel: null, at: 50, size: 21, type: 'action', state: 'undeliverable', readAt: null },
+    { id: readId, from: 'a', fromLabel: 'Alpha', at: 100, size: 12, type: 'action', state: 'read', readAt: 101 },
+    { id: unreadId, from: 'c', fromLabel: null, at: 200, size: 14, type: 'action', state: 'unread', readAt: null },
   ]);
   listed[2].from = 'changed';
   assert.equal(store.list('rcpt')[2].from, 'c');
@@ -678,4 +678,86 @@ test('listWithExcerpts: bounds previews without returning bodies or marking mail
   assert.ok(listed.every((m) => !('body' in m) && m.state === 'unread'));
   assert.equal(fs.readFileSync(store.file, 'utf8'), before);
   assert.equal(store.drain('rcpt').length, 2);
+});
+
+test('append: an unknown mail type is refused and nothing lands', () => {
+  const store = new MailboxStore(tmpFile());
+  assert.throws(() => store.append('rcpt', { from: 'a', body: 'hi', type: 'urgent' }, 0), /Unknown mail type urgent/);
+  assert.equal(store.list('rcpt').length, 0);
+});
+
+test('append: unread caps are per type, so a backlog of info mail never blocks action mail', () => {
+  const store = new MailboxStore(tmpFile());
+  for (let i = 0; i < UNREAD_CAP_MESSAGES; i += 1) store.append('rcpt', { from: 'a', body: `fyi ${i}`, type: 'info' }, i);
+  assert.throws(() => store.append('rcpt', { from: 'a', body: 'one more', type: 'info' }, 100), /too much unread info mail/);
+  assert.doesNotThrow(() => store.append('rcpt', { from: 'a', body: 'act now' }, 100));
+  assert.equal(store.unreadMessages('rcpt').length, UNREAD_CAP_MESSAGES + 1);
+});
+
+test('mail saved before types existed loads as action mail', () => {
+  const file = tmpFile();
+  fs.writeFileSync(file, JSON.stringify({ rcpt: { messages: [{ id: 'mail_old', from: 'a', at: 0, body: 'hi', state: 'unread' }] } }));
+  const store = new MailboxStore(file);
+  assert.equal(store.list('rcpt')[0].type, 'action');
+  assert.equal(store.promptPending('rcpt'), true);
+});
+
+test('takeDueSettles: hold keeps an info-only window due without writing the store', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
+  let saves = 0;
+  const save = store._save.bind(store);
+  store._save = () => { saves += 1; save(); };
+  const holds = [];
+  for (let now = SETTLE_MS; now < 5 * SETTLE_MS; now += 2000) {
+    assert.deepEqual(store.takeDueSettles(now, (to) => { holds.push(to); return true; }), []);
+  }
+  assert.equal(saves, 0);
+  assert.ok(holds.length > 1);
+  assert.deepEqual(store.takeDueSettles(5 * SETTLE_MS, () => false), ['rcpt']);
+});
+
+test('takeDueSettles: hold never applies while action mail is waiting for its prompt', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
+  store.append('rcpt', { from: 'a', body: 'act' }, 1);
+  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => true), ['rcpt']);
+});
+
+test('promptPending: action mail already announced does not need announcing again', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'act' }, 0);
+  assert.equal(store.promptPending('rcpt'), true);
+  store.takeDueSettles(SETTLE_MS);
+  store.markNotified('rcpt', SETTLE_MS);
+  assert.equal(store.promptPending('rcpt'), false);
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, SETTLE_MS + 1);
+  assert.equal(store.promptPending('rcpt'), false);
+  store.append('rcpt', { from: 'a', body: 'act again' }, SETTLE_MS + 2);
+  assert.equal(store.promptPending('rcpt'), true);
+});
+
+test('append: action mail joining a window held for info gets a fresh settle window', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
+  assert.deepEqual(store.takeDueSettles(SETTLE_MS, () => true), []);
+  store.append('rcpt', { from: 'a', body: 'act' }, 15_000);
+  assert.deepEqual(store.takeDueSettles(15_000 + SETTLE_MS - 1, () => true), []);
+  assert.deepEqual(store.takeDueSettles(15_000 + SETTLE_MS, () => true), ['rcpt']);
+});
+
+test('unreadInfo: info mail waiting for a turn never turns the pill amber', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 0);
+  assert.deepEqual(store.unreadInfo('rcpt', 10 * AMBER_MS), { unread: 1, notifiedAt: null, amber: false, senders: ['a'] });
+  store.append('rcpt', { from: 'b', body: 'act' }, 10 * AMBER_MS);
+  assert.equal(store.unreadInfo('rcpt', 11 * AMBER_MS - 1).amber, false);
+  assert.equal(store.unreadInfo('rcpt', 11 * AMBER_MS).amber, true);
+});
+
+test('list: carries each message type', () => {
+  const store = new MailboxStore(tmpFile());
+  store.append('rcpt', { from: 'a', body: 'act' }, 0);
+  store.append('rcpt', { from: 'a', body: 'fyi', type: 'info' }, 1);
+  assert.deepEqual(store.list('rcpt').map((m) => m.type), ['action', 'info']);
 });

@@ -64,11 +64,22 @@ export function createDeferralTracker({ log = defaultLog } = {}) {
 // `takeDueSettles` durably marks attempts in progress and load recovery re-opens
 // them after a server restart. The in-flight guard prevents overlapping sweeps.
 // Isolates failures per recipient so one bad delivery can't abort the sweep.
+//
+// Info mail never starts a turn: a batch with no new action mail waits, unread
+// and still due, until its recipient's board status says it is mid-turn, and is
+// then delivered the way action mail reaches a working session. Without a
+// `statusFor` dep nothing is held.
 export async function sweepDueSettles(deps, now = Date.now()) {
   const { mailStore, onError, deferrals } = deps;
   let notified = 0;
   const reopen = new Set();
-  for (const to of mailStore.takeDueSettles(now)) {
+  const midTurn = (to) => deps.statusFor?.(to) === 'working';
+  const hold = (to) => {
+    if (!deps.statusFor) return false;
+    const entry = deps.sessionManager.entryFor(to);
+    return !!entry && !entry.archivedAt && !midTurn(to);
+  };
+  for (const to of mailStore.takeDueSettles(now, hold)) {
     try {
       const pending = mailStore.unreadMessages(to);
       if (!pending.length) {
@@ -76,7 +87,8 @@ export async function sweepDueSettles(deps, now = Date.now()) {
         deferrals?.resolved(to);
         continue;
       }
-      const mode = await deliverMailNotification(to, composeMailNotification(pending), deps);
+      const infoOnly = !!deps.statusFor && !mailStore.promptPending(to);
+      const mode = await deliverMailNotification(to, composeMailNotification(pending), infoOnly ? { ...deps, infoOnly: true } : deps);
       if (mode.mode === 'skip') {
         mailStore.markUndeliverable(to);
         deferrals?.resolved(to);
@@ -86,7 +98,8 @@ export async function sweepDueSettles(deps, now = Date.now()) {
         onError?.(to, new Error(mode.error || 'mail delivery failed'));
       } else if (mode.mode === 'deferred') {
         reopen.add(to);
-        deferrals?.deferred(to, mode.reason, now, pending.map((m) => m.id));
+        if (infoOnly) deferrals?.resolved(to);
+        else deferrals?.deferred(to, mode.reason, now, pending.map((m) => m.id));
       } else {
         mailStore.markNotified(to, now);
         deferrals?.resolved(to);

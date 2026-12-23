@@ -193,6 +193,13 @@ test('mail.send forces from: ext:<id>', () => {
   assert.deepEqual(seen, [{ to: 'c1', from: 'ext:x', body: 'hello' }]);
 });
 
+test('mail.send passes an info type through and still forces from', () => {
+  const seen = [];
+  const host = buildHostApi({ id: 'x', requires: ['mail:send'], ...wiring({ mailStore: { append: (to, m) => seen.push({ to, ...m }) } }) });
+  host.mail.send('c1', 'fyi', { type: 'info', from: 'sess_other' });
+  assert.deepEqual(seen, [{ to: 'c1', from: 'ext:x', body: 'fyi', type: 'info' }]);
+});
+
 test('wake and kill force reason: ext:<id> and cannot be overridden by an argument', () => {
   const resumed = [];
   const killed = [];
@@ -1122,7 +1129,7 @@ test('a ^1 manifest boots on the v1 shim and its host.version says so; a ^2 one 
   assert.equal(buildHostApi({ id: 'old-ext', range: '^1.15.0', boardApi: '^1.74.0' }).version, '1.96.0');
   assert.equal(buildHostApi({ id: 'new-ext', range: '^2.0.0', boardApi: '^2.0.0' }).version, HOST_API_VERSION);
   assert.equal(buildHostApi({ id: 'any-ext' }).version, HOST_API_VERSION);
-  assert.throws(() => buildHostApi({ id: 'too-new', range: '^1.97.0' }), /needs host API \^1\.97\.0, this server serves 2\.8\.0/);
+  assert.throws(() => buildHostApi({ id: 'too-new', range: '^1.97.0' }), /needs host API \^1\.97\.0, this server serves 2\.9\.0/);
 });
 
 test('spawn validates Codex approvalPolicy and forwards only the approval selection', async () => {
@@ -1151,6 +1158,7 @@ test('mail:read lists sender and time metadata without exposing message text', (
   assert.equal(listed.length, 1);
   assert.equal(listed[0].from, 'sender');
   assert.equal(listed[0].at, 123);
+  assert.equal(listed[0].type, 'action');
   assert.equal('body' in listed[0], false);
   assert.equal('excerpt' in listed[0], false);
   assert.deepEqual(Object.keys(host.mail).sort(), ['list', 'unread']);

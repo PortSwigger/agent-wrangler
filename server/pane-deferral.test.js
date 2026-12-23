@@ -588,3 +588,28 @@ test('concurrent direct notifications cannot paste into the same composer', asyn
   assert.deepEqual(d.sent, ['first', 'second']);
   assert.equal(secondSent, true);
 });
+
+test('info mail refuses an idle pane and joins a working Codex turn', async () => {
+  let status = 'idle';
+  const working = [`${E}[1m•${E}[0m Working (1m 02s • esc to interrupt)`, codexComposer()].join('\n');
+  const d = deps({ pane: () => (status === 'working' ? working : codexComposer()), agent: 'codex' });
+  const pd = createPaneDeferral({ ...d, statusFor: () => status });
+  const info = { id: 'c1', text: 'New mail', deferWhileWorking: true, allowWhileWorking: true, requireWorking: true, queueOnDefer: false };
+
+  assert.equal(await pd.deliverOrDefer(info), 'deferred');
+  assert.deepEqual(d.sent, []);
+
+  status = 'working';
+  assert.equal(await pd.deliverOrDefer(info), 'sent');
+  assert.deepEqual(d.sent, [{ name: 'cc_one', text: 'New mail', socket: '' }]);
+});
+
+test('info mail never reaches a Claude pane through the paste fallback', async () => {
+  const d = deps();
+  for (const status of ['idle', 'working']) {
+    const pd = createPaneDeferral({ ...d, statusFor: () => status });
+    const info = { id: 'c1', text: 'New mail', deferWhileWorking: true, allowWhileWorking: true, requireWorking: true, queueOnDefer: false };
+    assert.equal(await pd.deliverOrDefer(info), 'deferred', status);
+  }
+  assert.deepEqual(d.sent, []);
+});
