@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { SEND_MAX_BYTES } from '../../mailbox-store.js';
+import { MAIL_TYPES, SEND_MAX_BYTES } from '../../mailbox-store.js';
 import { sendText as defaultSendText } from '../../tmux-scraper.js';
 import { findRuntime } from '../../runtimes/index.js';
 
@@ -34,7 +34,11 @@ export const sendMessageTool = {
     + 'drafts and dialogs. Dormant mail-capable recipients keep '
     + 'mail queued until they are resumed, unless the user enabled the "Let mail and status notices wake dormant sessions" '
     + 'setting (off by default), which resumes them; snoozed and archived sessions are never woken. A legacy recipient without mailbox '
-    + 'support must have a live terminal. Use it to coordinate '
+    + 'support must have a live terminal. Set `type: "info"` for a status report, FYI or anything else '
+    + 'the recipient need not act on now: info mail never wakes or prompts an idle or dormant recipient; '
+    + 'it waits, unread, until the recipient next starts a turn for another reason. A legacy recipient '
+    + 'gets info mail at once. Leave `type` unset '
+    + '(or "action") for mail the recipient should act on promptly. Use it to coordinate '
     + 'with a peer session — nudge a worker, report back, hand off a result. Works on any session '
     + 'that isn\'t archived; messaging an archived session returns an error. `to` must be a full '
     + 'Agent Wrangler `sessionId` — from list_sessions, get_session_info, spawn_session, or '
@@ -46,12 +50,15 @@ export const sendMessageTool = {
   inputSchema: {
     to: z.string().min(1).describe('Full Agent Wrangler sessionId (list_sessions, get_session_info, spawn_session, spawn_workflow, …) — not a truncated/short id or a label.'),
     text: z.string().min(1).describe('The message body to deliver to the target session.'),
+    type: z.enum(MAIL_TYPES).optional().describe('"action" (default) prompts the recipient as soon as it can take mail. "info" is for status reports and FYIs: it never wakes or prompts the recipient and is delivered when it next starts a turn.'),
   },
   async handler({ deps, caller }, args = {}) {
     const to = (args.to ?? '').trim();
     const text = (args.text ?? '').trim();
     if (!to) return errorResult('to is required.');
     if (!text) return errorResult('text is required.');
+    const type = args.type ?? 'action';
+    if (!MAIL_TYPES.includes(type)) return errorResult(`type must be one of ${MAIL_TYPES.join(', ')}.`);
     // Send-time hard reject, checked before anything recipient-specific — an
     // oversized payload is the SENDER's problem, not a sign the recipient is
     // "backed up" (mailbox-store's box-cap error, which names the recipient,
@@ -106,7 +113,7 @@ export const sendMessageTool = {
     // is only ever stamped onto a real mapping entry.
     let appended;
     try {
-      appended = deps.mailStore.append(to, { from: caller, fromLabel: labelFor(deps, caller), body: text });
+      appended = deps.mailStore.append(to, { from: caller, fromLabel: labelFor(deps, caller), body: text, type });
     } catch (err) {
       return errorResult(err.message);
     }
@@ -114,7 +121,7 @@ export const sendMessageTool = {
 
     const label = labelFor(deps, to);
     // `queued: true`, not `delivered` — the settle window hasn't closed yet.
-    const structuredContent = { to, label, queued: true, id: appended.id };
+    const structuredContent = { to, label, queued: true, id: appended.id, type };
     return {
       content: [{ type: 'text', text: JSON.stringify(structuredContent, null, 2) }],
       structuredContent,

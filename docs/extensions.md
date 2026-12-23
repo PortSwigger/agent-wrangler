@@ -2587,9 +2587,14 @@ The remainder is the maintainer reference. Read it before changing `server/exten
   above. `server/session-prepare.js`.
 - **Metadata-only mail lists** (`mail:read`, 1.79.0):
   `host.mail.list(sessionId)` returns `id`, `from`, `fromLabel`, `at`, `size`,
-  `state` and `readAt`, without message bodies or excerpts. Extensions that
+  `type` (2.9.0), `state` and `readAt`, without message bodies or excerpts. Extensions that
   depend on this contract declare `^1.79.0`. Core's `list_mail` tool retains
   bounded previews through a separate accessor unavailable to extensions.
+- **Info mail** (`mail:send`, 2.9.0): `host.mail.send(to, text, { type: 'info' })`
+  sends a status report or FYI that never wakes or prompts an idle or dormant
+  recipient; it waits, unread, until the recipient next starts a turn for another
+  reason. `type` defaults to `'action'`, which is delivered as before. `from` stays
+  forced to `ext:<id>`.
 - **Session status projections** (`sessions:read`, 1.59.0): `host.sessions.get(id)`,
   `list()` and `forTask(taskId)` include `status`, `dormant`, `waitingReason` and
   `hasBackgroundShell` from the latest board graph. Without a graph node, status

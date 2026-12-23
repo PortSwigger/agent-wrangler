@@ -54,7 +54,7 @@ export function formatDrainedMail(messages) {
     const overLimit = m.size > INLINE_LIMIT_BYTES;
     const overBudget = used + m.size > BATCH_BUDGET_BYTES;
     used += m.size;
-    const base = { id: m.id, from: m.from, fromLabel: m.fromLabel, at: m.at, size: m.size, notice: mailNotice(m.from) };
+    const base = { id: m.id, from: m.from, fromLabel: m.fromLabel, type: m.type ?? 'action', at: m.at, size: m.size, notice: mailNotice(m.from) };
     if (overLimit || overBudget) {
       return { ...base, excerpt: excerptOf(m.body, DRAIN_EXCERPT_CHARS), truncated: true };
     }
@@ -66,13 +66,13 @@ export function formatDrainedMail(messages) {
 // the FULL body regardless of size; there is no degrade case for a single
 // explicitly-requested message.
 export function formatOneMail(m) {
-  return { id: m.id, from: m.from, fromLabel: m.fromLabel, at: m.at, body: m.body, truncated: false, size: m.size, notice: mailNotice(m.from) };
+  return { id: m.id, from: m.from, fromLabel: m.fromLabel, type: m.type ?? 'action', at: m.at, body: m.body, truncated: false, size: m.size, notice: mailNotice(m.from) };
 }
 
 // list_mail — metadata only, never a body, regardless of message size.
 export function formatMailMeta(m) {
   return {
-    id: m.id, from: m.from, fromLabel: m.fromLabel, at: m.at, size: m.size,
+    id: m.id, from: m.from, fromLabel: m.fromLabel, type: m.type ?? 'action', at: m.at, size: m.size,
     read: m.state === 'read', state: m.state, excerpt: m.excerpt,
   };
 }

@@ -685,7 +685,12 @@ import semver from 'semver';
 // draws the switch On while no value is stored, so its first click stores false.
 // The stored value still reads `undefined` and the extension supplies its own
 // fallback. An older board draws it Off, so a manifest needs no range change.
-export const HOST_API_VERSION = '2.8.0';
+// 2.9.0 adds `{ type }` on `host.mail.send(to, text, { type })`: 'action' (the
+// default) or 'info', which never wakes or prompts an idle or dormant recipient
+// and waits for its next turn. `host.mail.list` rows carry `type` too. An older
+// server ignores the option and delivers info mail as action mail, so a manifest
+// that relies on the hold declares `^2.9.0`.
+export const HOST_API_VERSION = '2.9.0';
 
 // The last 1.x, which every `^1` range this server honours is served as.
 export const V1_SHIM_VERSION = '1.96.0';

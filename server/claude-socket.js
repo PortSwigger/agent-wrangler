@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { statusOf } from './claude-paths.js';
 
 // Client for Claude Code's per-session cross-session messaging socket (2.1.301+).
 // Each live session publishes `~/.claude/sessions/<pid>.json` carrying its
@@ -16,8 +17,8 @@ const SEND_TIMEOUT_MS = 3000;
 // so a refusal is an error instead of a silent success.
 const SETTLE_MS = 250;
 
-// The socket and key of the live Claude process for a conversation, or null
-// when it has not published one (older Claude, messaging disabled, not running).
+// The socket, key and activity of the live Claude process for a conversation,
+// or null when it has not published one (older Claude, messaging disabled, not running).
 export function findClaudeSocket(liveSessionId, { sessionsDir = SESSIONS_DIR } = {}) {
   if (!liveSessionId) return null;
   let files;
@@ -32,6 +33,7 @@ export function findClaudeSocket(liveSessionId, { sessionsDir = SESSIONS_DIR } =
     return {
       socketPath: info.messagingSocketPath,
       keyPath: keyFile ? path.join(sessionsDir, keyFile) : null,
+      status: statusOf(info.status),
     };
   }
   return null;

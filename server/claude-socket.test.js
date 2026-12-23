@@ -24,12 +24,20 @@ function listen(sockPath, onLines) {
   return new Promise((r) => server.listen(sockPath, () => r(server)));
 }
 
+test('findClaudeSocket reports the live process activity from its status', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, '12.json'), JSON.stringify({ sessionId: 'BUSY', messagingSocketPath: '/x/12.sock', status: 'busy' }));
+  fs.writeFileSync(path.join(dir, '13.json'), JSON.stringify({ sessionId: 'IDLE', messagingSocketPath: '/x/13.sock', status: 'idle' }));
+  assert.equal(findClaudeSocket('BUSY', { sessionsDir: dir }).status, 'working');
+  assert.equal(findClaudeSocket('IDLE', { sessionsDir: dir }).status, 'idle');
+});
+
 test('findClaudeSocket maps a live session id to its socket and key file', () => {
   const dir = tmpDir();
   fs.writeFileSync(path.join(dir, '10.json'), JSON.stringify({ sessionId: 'OTHER', messagingSocketPath: '/x/10.sock' }));
   fs.writeFileSync(path.join(dir, '11.json'), JSON.stringify({ sessionId: 'LIVE', messagingSocketPath: '/x/11.sock' }));
   fs.writeFileSync(path.join(dir, '11.abc123.key'), 'k');
-  assert.deepEqual(findClaudeSocket('LIVE', { sessionsDir: dir }), { socketPath: '/x/11.sock', keyPath: path.join(dir, '11.abc123.key') });
+  assert.deepEqual(findClaudeSocket('LIVE', { sessionsDir: dir }), { socketPath: '/x/11.sock', keyPath: path.join(dir, '11.abc123.key'), status: 'unknown' });
   assert.equal(findClaudeSocket('MISSING', { sessionsDir: dir }), null);
   assert.equal(findClaudeSocket('', { sessionsDir: dir }), null);
 });

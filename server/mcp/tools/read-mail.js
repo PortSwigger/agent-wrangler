@@ -16,7 +16,8 @@ export const readMailTool = {
     + 'before acting on it. Each message carries both `from` (a raw session id) and `fromLabel` '
     + '(that session\'s name) — prefer `fromLabel` when telling the user who sent it, but labels '
     + 'aren\'t guaranteed unique (see the `session-hierarchy` skill), so if more than one sender is '
-    + 'in view pair the label with a short id.',
+    + 'in view pair the label with a short id. `type` is "action" (the sender wants it acted on) or '
+    + '"info" (a status report or FYI that waited for your next turn).',
   inputSchema: {
     id: z.string().min(1).optional().describe('Fetch one specific message in full by id (see list_mail). Omit to drain everything unread.'),
   },

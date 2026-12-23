@@ -67,14 +67,14 @@ export function createPaneDeferral({
 
   // Why the pane is not ready for a notification, or null when it is. The
   // reason is for a log line only; every non-null answer defers.
-  async function blocker(id, tmux, socket, deferWhileWorking = false, allowWhileWorking = false) {
+  async function blocker(id, tmux, socket, deferWhileWorking = false, allowWhileWorking = false, requireWorking = false) {
     try {
       if (!readyFor(id) || paneHeld(tmux)) return 'agent still starting';
       const agent = agentFor(id);
       // PR notices can reach an active turn. Mail retains its agent-specific
       // timing policy, but both routes require clear input and no dialog.
       const allowWorking = !deferWhileWorking || (allowWhileWorking && adapterFor(agent).terminal.allowWhileWorking);
-      const canNotify = (status) => status === 'idle' || (allowWorking && status === 'working');
+      const canNotify = (status) => (status === 'idle' && !requireWorking) || (allowWorking && status === 'working');
       const status = statusFor(id);
       const boardBlocker = status != null && !canNotify(status) ? `board status ${status}` : null;
       if (boardBlocker && agent !== 'codex') return boardBlocker;
@@ -101,6 +101,8 @@ export function createPaneDeferral({
   // Returns 'sent' | 'deferred'.
   // `allowWhileWorking` lets Codex mail through the notification gate during a
   // turn, while still checking for dialogs and a confirmed-empty composer.
+  // `requireWorking` (info mail, never queued) refuses an idle pane as well, so
+  // the paste can only join a turn that is already running.
   async function deliverOrDefer(options) {
     const { id } = options;
     if (inFlight.has(id)) {
@@ -113,7 +115,7 @@ export function createPaneDeferral({
     finally { inFlight.delete(id); }
   }
 
-  async function deliver({ id, text, tmux, socket, deferWhileWorking = false, allowWhileWorking = false, queueOnDefer = true, beforeSend, onDefer, onSent, canDeliver = () => true }) {
+  async function deliver({ id, text, tmux, socket, deferWhileWorking = false, allowWhileWorking = false, requireWorking = false, queueOnDefer = true, beforeSend, onDefer, onSent, canDeliver = () => true }) {
     const defer = (reason) => {
       if (queueOnDefer) enqueue(id, { text, deferWhileWorking, allowWhileWorking, beforeSend, onSent, canDeliver });
       try { onBlocked(id, reason); } catch {}
@@ -126,7 +128,7 @@ export function createPaneDeferral({
     // capture here — a dormant card must cost zero tmux execs.
     if (!name) return defer('no tmux target');
     const sock = socket ?? socketFor?.(id) ?? '';
-    const before = await blocker(id, name, sock, deferWhileWorking, allowWhileWorking);
+    const before = await blocker(id, name, sock, deferWhileWorking, allowWhileWorking, requireWorking);
     if (before) return defer(before);
     if (beforeSend) {
       try {
@@ -134,9 +136,10 @@ export function createPaneDeferral({
       } catch (err) {
         return defer(`beforeSend failed: ${err?.message || err}`);
       }
-      const after = await blocker(id, name, sock, deferWhileWorking, allowWhileWorking);
+      const after = await blocker(id, name, sock, deferWhileWorking, allowWhileWorking, requireWorking);
       if (after) return defer(`${after} (after beforeSend)`);
     }
+    if (!canDeliver()) return defer('no longer deliverable');
     try {
       await sendText(name, text, sock);
     } catch (err) {

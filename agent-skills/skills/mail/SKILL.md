@@ -73,6 +73,15 @@ Reply with `send_message` only when you have substantive new information or a
 genuine question that needs their input. If you're only tempted to reply
 "got it, thanks" — don't.
 
+When you do send, mark a status report, FYI or anything else the recipient
+need not act on now with `type: "info"`. Info mail never wakes or prompts an
+idle or dormant recipient: it waits, unread, until they next start a turn for
+another reason, so it costs them nothing while they are idle. Leave `type`
+unset for mail they should act on promptly. `read_mail` and `list_mail` show
+each message's type. A Claude recipient without a messaging socket is not told
+about info mail during its turn; it sees the mail when action mail next prompts
+it or when it calls `read_mail`.
+
 If you do send several messages to the same session in a short window anyway,
 you may hit a rate limit (a backstop against loops, not a routine limit) — its
 error message repeats this same guidance. That's a sign to stop, not to retry

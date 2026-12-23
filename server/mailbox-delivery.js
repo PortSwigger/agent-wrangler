@@ -10,7 +10,11 @@ import { findClaudeSocket as defaultFindSocket, sendToClaudeSocket as defaultSen
 // until it is resumed by a human or another workflow, unless `wakesDormant()`
 // is true: then it is resumed bare and the notification follows through the
 // gated live path on the next sweep, so it never pastes into a booting pane or
-// over a draft.
+// over a draft. With `deps.infoOnly` the batch holds only info mail: it is
+// delivered to a session that is mid-turn and otherwise deferred, never waking
+// a dormant session or starting a turn on an idle one. It never waits for a
+// relaunched session's MCP, and a Claude socket send needs the live process's
+// own status file, read just before sending, to agree it is mid-turn.
 export async function deliverMailNotification(to, text, deps) {
   notePrompt(text, 'mail');
   const { tmuxFor, socketFor, sessionManager, paneDeferral } = deps;
@@ -21,23 +25,33 @@ export async function deliverMailNotification(to, text, deps) {
   if (!entry || entry.archivedAt) return { mode: 'skip' };
 
   const target = tmuxFor(to);
+  if (deps.infoOnly && (!target || deps.statusFor?.(to) !== 'working')) {
+    return { mode: 'deferred', reason: 'info mail waits for a turn' };
+  }
+  const mcpPending = () => {
+    const relaunchedAt = entry.relaunchedAt;
+    const relaunchAge = Date.now() - relaunchedAt;
+    return typeof relaunchedAt === 'number' && relaunchAge >= 0 && relaunchAge <= mcpReadyTimeoutMs
+      && mcpSeenAt(to) <= relaunchedAt;
+  };
+  if (deps.infoOnly && mcpPending()) return { mode: 'deferred', reason: 'info mail waits for MCP' };
   if (!target) {
     if (!deps.wakesDormant?.()) return { mode: 'deferred', reason: 'no tmux target' };
     if (entry.snooze) return { mode: 'deferred', reason: 'snoozed, not waking' };
     return wakeDormant(to, entry, deps);
   }
 
+  let declined = false;
+  const wanted = deps.infoOnly || !deps.actionPending ? undefined
+    : () => { if (deps.actionPending()) return true; declined = true; return false; };
   const beforeSend = async () => {
-    const relaunchedAt = entry.relaunchedAt;
-    const relaunchAge = Date.now() - relaunchedAt;
-    if (typeof relaunchedAt === 'number' && relaunchAge >= 0 && relaunchAge <= mcpReadyTimeoutMs
-      && mcpSeenAt(to) <= relaunchedAt) {
-      await waitForMcpReady(to, relaunchedAt, mcpSeenAt, mcpReadyTimeoutMs, mcpReadyPollMs);
-    }
+    if (mcpPending()) await waitForMcpReady(to, entry.relaunchedAt, mcpSeenAt, mcpReadyTimeoutMs, mcpReadyPollMs);
+    return wanted?.();
   };
   let reason = null;
   const onDefer = (r) => { reason = r; };
-  const delivery = await liveTransport(to, entry, target, text, socketFor(to), paneDeferral, beforeSend, onDefer, deps);
+  const delivery = await liveTransport(to, entry, target, text, socketFor(to), paneDeferral, beforeSend, onDefer, deps, false, wanted);
+  if (declined) return { mode: 'deferred', reason: 'action mail already read' };
   return delivery === 'deferred' ? { mode: 'deferred', reason } : { mode: 'live' };
 }
 
@@ -118,6 +132,11 @@ async function liveTransport(id, entry, tmux, text, socket, paneDeferral, before
     if (target) {
       try {
         if (await beforeSend() === false) return 'skip';
+        if (deps.infoOnly && (deps.statusFor?.(id) !== 'working'
+          || (deps.findSocket ?? defaultFindSocket)(entry.liveSessionId || id)?.status !== 'working')) {
+          onDefer?.('info mail waits for a turn');
+          return 'deferred';
+        }
         // Claude suppresses identical peer content even after a successful
         // socket write. Give each notification fresh content, including when
         // successive batches have the same unread count. Keep pane text intact.
@@ -127,9 +146,11 @@ async function liveTransport(id, entry, tmux, text, socket, paneDeferral, before
     }
   }
   // Codex accepts guidance during a turn, but the paste still needs clear input
-  // and no dialog. Claude's paste fallback continues to wait until idle.
+  // and no dialog. Claude's paste fallback continues to wait until idle, so it
+  // has no moment to deliver info mail, which must not start a turn.
   return paneDeferral.deliverOrDefer({
-    id, text, tmux, socket, deferWhileWorking: true, allowWhileWorking: adapterFor(entry.agent).terminal.allowWhileWorking, queueOnDefer, beforeSend, onDefer, canDeliver,
+    id, text, tmux, socket, deferWhileWorking: true, allowWhileWorking: adapterFor(entry.agent).terminal.allowWhileWorking,
+    requireWorking: !!deps.infoOnly, queueOnDefer, beforeSend, onDefer, canDeliver,
   });
 }
 

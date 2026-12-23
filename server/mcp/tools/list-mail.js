@@ -9,7 +9,7 @@ export const listMailTool = {
   name: 'list_mail',
   description:
     'List every message in your own mailbox (unread, read, and undeliverable), oldest-first, '
-    + 'as metadata only — id, sender, timestamp, size, read state, and a short excerpt. Never '
+    + 'as metadata only — id, sender, type ("action" or "info"), timestamp, size, read state, and a short excerpt. Never '
     + 'includes a full body, even for a small message. Use it to find a message\'s id, then '
     + 'read_mail({id}) to fetch it in full. Each entry carries both `from` (a raw session id) and '
     + '`fromLabel` (that session\'s name) — prefer `fromLabel` when telling the user who a message '

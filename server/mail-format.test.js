@@ -94,3 +94,13 @@ test('formatMailMeta: accepts bounded excerpts without requiring a message body'
   assert.equal(out.excerpt, 'preview…');
   assert.equal('body' in out, false);
 });
+
+test('every mail format carries the type, and an untyped message reads as action', () => {
+  const info = msg({ type: 'info' });
+  assert.equal(formatDrainedMail([info])[0].type, 'info');
+  assert.equal(formatOneMail(info).type, 'info');
+  assert.equal(formatMailMeta(info).type, 'info');
+  assert.equal(formatDrainedMail([msg()])[0].type, 'action');
+  assert.equal(formatOneMail(msg()).type, 'action');
+  assert.equal(formatMailMeta(msg()).type, 'action');
+});

@@ -426,6 +426,7 @@ const notificationReady = createNotificationReadiness({
   entryFor: (id) => sessionManager.entryFor(id),
   isResuming: (id) => sessionManager.isResuming(id), mcpSeenAt,
 });
+const boardStatusFor = (id) => lastGraph?.sessions?.find((s) => s.sessionId === id)?.status ?? null;
 const paneDeferral = createPaneDeferral({
   readyFor: notificationReady,
   onBlocked: (id, reason) => notificationBlocks.deferred(id, reason),
@@ -433,7 +434,7 @@ const paneDeferral = createPaneDeferral({
   tmuxFor,
   socketFor,
   agentFor: (id) => sessionManager.entryFor(id)?.agent ?? 'claude',
-  statusFor: (id) => lastGraph?.sessions?.find((s) => s.sessionId === id)?.status ?? null,
+  statusFor: boardStatusFor,
   sendText,
 });
 
@@ -1153,7 +1154,7 @@ const fireDueSnoozeWakesTick = createSnoozeWakeSweeper({
 // deliveryFailed state — the mail pill's unreadInfo age fallback is what still
 // surfaces it to a human, so this just logs rather than broadcasting a toast.
 const mailDeferrals = createDeferralTracker();
-const mailDeliveryDeps = { sessionManager, tmuxFor, socketFor, paneDeferral, wakesDormant: mailWakesDormant };
+const mailDeliveryDeps = { sessionManager, tmuxFor, socketFor, paneDeferral, wakesDormant: mailWakesDormant, statusFor: boardStatusFor };
 const statusNotices = createStatusNoticeRunner({
   watcher: createStatusWatcher(), mailStore, sessionManager,
   events: coreEvents,
